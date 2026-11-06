@@ -4,6 +4,7 @@ local project_md = require('xagent.context.project_md')
 local prompt = require('xagent.context.system_prompt')
 local tokens = require('xagent.context.tokens')
 local text = dofile('scripts/core/share/xtext.lua')
+local preferences = require('xagent.context.preferences')
 
 local M = {}
 local MAX_SCAN_BYTES = 1024 * 1024
@@ -91,8 +92,9 @@ function M.select(raw, query, opts)
     opts = opts or {}
     local budget = math.max(0, math.min(MAX_CONTEXT_BYTES, math.floor(opts.max_bytes or MAX_CONTEXT_BYTES)))
     local query_terms = terms(cut(tostring(query or ''), MAX_QUERY_BYTES), 128)
-    if not next(query_terms) or type(raw) ~= 'string' or raw == '' then return nil, {} end
-    local items = records(text.valid_utf8(raw), opts.partial)
+    if not next(query_terms) then return nil, {} end
+    if not opts.items and (type(raw) ~= 'string' or raw == '') then return nil, {} end
+    local items = opts.items or records(text.valid_utf8(raw), opts.partial)
     local frequency = {}
     for _, item in ipairs(items) do
         item.title_terms, item.body_terms = terms(item.title), terms(item.body)
@@ -115,13 +117,15 @@ function M.select(raw, query, opts)
         return a.order > b.order
     end)
     local parts, selected = {}, {}
-    local used = #prompt.memory_section(' ') - 1
+    local section = opts.section or prompt.memory_section
+    local used = #section(' ') - 1
     for _, item in ipairs(ranked) do
         if #selected >= math.min(4, opts.max_entries or 4) then break end
         local source = opts.partial and 'tail entry ' .. item.order or 'line ' .. item.line
-        local prefix = '## ' .. cut(item.title ~= '' and item.title or 'Untitled lesson', 240) .. ' (' .. source .. ')\n'
-        local room = math.min(1200, budget - used - 2) - #prefix
-        if room >= 64 then
+        local prefix = '## ' .. cut(item.title ~= '' and item.title or 'Untitled lesson', 240) ..
+            (opts.no_line and '' or ' (' .. source .. ')') .. '\n'
+        local room = math.min(opts.max_entry_bytes or 1200, budget - used - 2) - #prefix
+        if room >= 64 and (not opts.whole_entries or #item.body <= room) then
             local body = item.body
             if #body > room then
                 local first
@@ -146,7 +150,19 @@ function M.select(raw, query, opts)
         end
     end
     if #selected == 0 then return nil, selected end
-    return prompt.memory_section(table.concat(parts, '\n\n')), selected
+    return section(table.concat(parts, '\n\n')), selected
+end
+
+function M.retrieve_preferences(cwd, query, opts)
+    local active = preferences.active(cwd)
+    if not active then return nil, {} end
+    local items = {}
+    for i, item in ipairs(active) do
+        items[#items + 1] = {title=item.key .. ' [' .. item.scope .. '] — ' .. item.name,
+            body=item.content .. '\nApplies to: ' .. table.concat(item.topics or {}, ', '), order=i, line=i}
+    end
+    return M.select(nil, query, {max_bytes=opts and opts.max_bytes, items=items, no_line=true,
+        max_entry_bytes=MAX_CONTEXT_BYTES, whole_entries=true, section=prompt.preference_section})
 end
 
 function M.retrieve(cwd, query, opts)
@@ -184,10 +200,16 @@ end
 function M.prepare(system, cwd, query, cfg)
     cfg = cfg or {}
     local window = tokens.get_effective_context_window_size(cfg.model, cfg.context_window)
-    local ok, context = pcall(M.retrieve, cwd, query, { max_bytes = math.floor(window * 0.08) })
+    local budget = math.min(MAX_CONTEXT_BYTES, math.floor(window * 0.08))
+    local preferred, preference_context = pcall(M.retrieve_preferences, cwd, query, {max_bytes=budget})
+    if not preferred then preference_context = nil end
+    local remaining = budget - (preference_context and (#preference_context + 2) or 0)
+    local ok, context = pcall(M.retrieve, cwd, query, { max_bytes = remaining })
     -- Memory retrieval is optional; missing/unreadable notes must not fail a task.
-    if not ok or not context then return system end
-    return (system or '') .. '\n\n' .. context
+    local parts = {system or ''}
+    if preference_context then parts[#parts + 1] = preference_context end
+    if ok and context then parts[#parts + 1] = context end
+    return #parts > 1 and table.concat(parts, '\n\n') or system
 end
 
 return M

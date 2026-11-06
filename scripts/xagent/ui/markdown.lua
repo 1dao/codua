@@ -43,16 +43,24 @@ local function highlight(out)
         local lang = source.fence(block.language)
         local lines = {}
         for i, row in ipairs(rows) do lines[i] = row.text end
+        if not lang and block.language == '' and table.concat(lines,'\n'):match('^%s*diff %-%-git ') then
+            lang, block.language = source.fence('diff'), 'diff'
+        end
         local tokens = not block.per_line and source.tokenize(table.concat(lines, '\n'), lang) or {}
         local offset, cursor = 0, 1
         for _, row in ipairs(rows) do
             row.syntax = {}
+            if lang and lang.diff then row.color=M.palette.text end
             local current = tokens
             if block.per_line then current = source.tokenize(row.text, lang); offset, cursor = 0, 1 end
             while current[cursor] and current[cursor].last <= offset do cursor = cursor + 1 end
             local j = cursor
             while current[j] and current[j].first <= offset + #row.text do
                 local token = current[j]
+                if (token.kind=='diff_add' or token.kind=='diff_delete') and token.first==offset+1 then
+                    row.diff=token.kind
+                    row.bg=source.diff_background(token.kind,M.code_bg)
+                end
                 row.syntax[#row.syntax + 1] = { first = math.max(1, token.first - offset),
                     last = math.min(#row.text, token.last - offset), kind = token.kind }
                 j = j + 1
@@ -183,10 +191,18 @@ function M.render_tool(text, color)
     for _, line in ipairs(xtext.split_lines(text)) do
         local number, code = line:match('^ *(%d+)\t(.*)$')
         local path, hit, body = line:match('^(.-):(%d+):(.*)$')
+        -- Git emits bare patches from Bash, without a Markdown fence or source
+        -- listing header. Keep the complete patch in one copyable code block.
+        if mode ~= 'diff' and (line:match('^diff %-%-git ') or line:match('^Index: ')) then
+            finish()
+            block, mode = {title='Diff',language='diff',lines={}}, 'diff'
+        end
         if block and mode == 'read' and not number then finish() end
         if block and mode == 'grep' and path ~= block.path then finish() end
         local heading = explore and line:match('^## (.*)$')
-        if heading then
+        if block and mode == 'diff' then
+            out[#out + 1] = code_row(block,line)
+        elseif heading then
             finish()
             if not start(heading, heading, 'explore') then
                 out[#out + 1] = { text = line, color = color }

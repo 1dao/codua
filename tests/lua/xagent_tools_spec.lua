@@ -253,7 +253,7 @@ spec.describe('markdown', function()
     end)
 
     spec.it('draws message gaps and blank code rows and copies the unwrapped code', function()
-        local rg, copied, painted = {}, nil, {}
+        local rg, copied, painted, rectangles = {}, nil, {}, {}
         for i, key in ipairs({'BUTTON','BORDER_WIDTH','BASE_COLOR_NORMAL','BASE_COLOR_FOCUSED',
             'BASE_COLOR_PRESSED','TEXT_COLOR_NORMAL','TEXT_COLOR_FOCUSED','TEXT_COLOR_PRESSED'}) do rg[key]=i end
         rg.get_style=function() return 0 end
@@ -261,7 +261,7 @@ spec.describe('markdown', function()
         rg.measure_text=function(s) return utf8.len(s)*10 end
         rg.get_mouse=function() return -100,-100 end
         rg.get_wheel=function() return 0 end
-        rg.draw_rectangle=function() end
+        rg.draw_rectangle=function(_,_,width,_,r,g,b,a) rectangles[#rectangles+1]={width=width,color={r,g,b,a}} end
         rg.begin_scissor=function() end
         rg.end_scissor=function() end
         rg.draw_text=function(value,_,_,_,red) spec.truthy(red); painted[value] = red end
@@ -276,6 +276,23 @@ spec.describe('markdown', function()
         spec.truthy(painted['7'])
         spec.equal(painted['local'], highlighter.color('keyword', markdown.code_bg)[1])
         spec.equal(painted['"中文"'], highlighter.color('string', markdown.code_bg)[1])
+        view:invalidate()
+        painted,rectangles={},{}
+        local patch='diff --git a/a.lua b/a.lua\n--- a/a.lua\n+++ b/a.lua\n@@ -1 +1 @@\n-local old = 1\n+local new = "中文"'
+        view:draw({{role='tool_result',text=patch}},0,0,600,500)
+        spec.equal(copied,patch)
+        spec.equal(painted['-'],highlighter.color('diff_delete',markdown.code_bg)[1])
+        spec.equal(painted['+'],highlighter.color('diff_add',markdown.code_bg)[1])
+        spec.equal(painted['local'],highlighter.color('keyword',markdown.code_bg)[1])
+        spec.equal(painted['"中文"'],highlighter.color('string',markdown.code_bg)[1])
+        local found={}
+        for _,rectangle in ipairs(rectangles) do
+            for _,kind in ipairs({'diff_add','diff_delete'}) do
+                local bg=highlighter.diff_background(kind,markdown.code_bg)
+                if rectangle.width>3 and rectangle.color[1]==bg[1] and rectangle.color[2]==bg[2] then found[kind]=true end
+            end
+        end
+        spec.truthy(found.diff_add and found.diff_delete,'draw both tinted backgrounds')
     end)
 end)
 
@@ -286,6 +303,151 @@ spec.describe('source highlighting', function()
         end
         return false
     end
+
+    spec.it('colors patch headers hunks additions and deletions without confusing hunk contents with file headers', function()
+        local s='diff --git a/a.lua b/a.lua\nindex 123..456 100644\n--- a/a.lua\n+++ b/a.lua\n@@ -1,2 +1,2 @@\n---old\n+++new\n return "中文"\n\\ No newline at end of file'
+        local t=highlighter.tokenize(s,highlighter.fence('patch'))
+        spec.truthy(has(t,'diff_header',s,'--- a/a.lua'))
+        spec.truthy(has(t,'diff_header',s,'+++ b/a.lua'))
+        spec.truthy(has(t,'diff_hunk',s,'@@ -1,2 +1,2 @@'))
+        spec.truthy(has(t,'diff_delete',s,'-'))
+        spec.truthy(has(t,'diff_add',s,'+'))
+        spec.truthy(has(t,'keyword',s,'return'))
+        spec.truthy(has(t,'string',s,'"中文"'))
+        spec.truthy(has(t,'comment',s,'\\ No newline at end of file'))
+        for i=2,#t do spec.truthy(t[i].first>t[i-1].last) end
+        spec.equal(highlighter.language('change.patch').name,'Diff')
+    end)
+
+    spec.it('highlights fenced and unlabelled Git patches', function()
+        for _,tag in ipairs({'diff','patch',''}) do
+            local rows=markdown.render('```'..tag..'\ndiff --git a/a.lua b/a.lua\n@@ -1 +1 @@\n-return 1\n+return 2\n```')
+            spec.equal(rows[3].syntax[1].kind,'diff_delete')
+            spec.equal(rows[4].syntax[1].kind,'diff_add')
+            spec.equal(rows[4].text,'+return 2')
+        end
+    end)
+
+    spec.it('keeps bare multi-file tool patches copyable and highlights each file header', function()
+        local patch='diff --git a/a.lua b/a.lua\n--- a/a.lua\n+++ b/a.lua\n@@ -1 +1 @@\n-old\n+new\n'..
+            'diff --git a/b.py b/b.py\n--- a/b.py\n+++ b/b.py\n@@ -1 +1 @@\n-x\n+y'
+        local rows=markdown.render_tool('warning: fixture\n'..patch,{})
+        spec.nil_value(rows[1].code)
+        spec.equal(rows[2].code,rows[#rows].code)
+        spec.equal(table.concat(rows[2].code.lines,'\n'),patch)
+        spec.equal(rows[10].syntax[1].kind,'diff_header')
+        spec.equal(rows[#rows].syntax[1].kind,'diff_add')
+    end)
+
+    spec.it('keeps UTF-8 diff colors aligned after wrapping and supports light and dark themes', function()
+        local view=transcript.new_view({raygui={measure_text=function(s) return utf8.len(s)*10 end}})
+        local patch='diff --git a/a.lua b/a.lua\n@@ -1 +1 @@\n-旧代码中文\n+新代码中文'
+        local rows=view:entry_rows({role='tool_result',text=patch},90)
+        local added={}
+        for _,row in ipairs(rows) do
+            if row.diff=='diff_add' then added[#added+1]=row.text end
+        end
+        spec.equal(table.concat(added),'+新代码中文')
+        for _,bg in ipairs({{255,255,255},{0,0,0}}) do
+            local add,delete=highlighter.color('diff_add',bg),highlighter.color('diff_delete',bg)
+            spec.truthy(add[2]>add[1])
+            spec.truthy(delete[1]>delete[2])
+            spec.truthy(highlighter.color('diff_header',bg))
+            spec.truthy(highlighter.color('diff_hunk',bg))
+            local fill=highlighter.diff_background('diff_add',bg)
+            spec.truthy(fill[2]>fill[1])
+            fill=highlighter.diff_background('diff_delete',bg)
+            spec.truthy(fill[1]>fill[2])
+        end
+    end)
+
+    spec.it('preserves syntax inside changed lines and keeps old and new multiline states separate',function()
+        local patch='diff --git a/a.lua b/a.lua\n--- a/a.lua\n+++ b/a.lua\n@@ -1,4 +1,2 @@\n---[[\n-local old = 1\n-]]\n+local value = "中文"\n return value'
+        local tokens=highlighter.tokenize(patch,highlighter.fence('diff'))
+        spec.truthy(has(tokens,'comment',patch,'local old = 1'))
+        spec.truthy(has(tokens,'keyword',patch,'local'))
+        spec.truthy(has(tokens,'string',patch,'"中文"'))
+        spec.truthy(has(tokens,'keyword',patch,'return'))
+        for i=2,#tokens do spec.truthy(tokens[i].first>tokens[i-1].last) end
+        local rows=markdown.render_tool(patch,{})
+        spec.equal(rows[6].diff,'diff_delete')
+        spec.equal(rows[8].diff,'diff_add')
+        spec.equal(rows[8].syntax[1].last,1,'only the diff marker has a diff foreground color')
+        spec.equal(rows[8].syntax[2].kind,'keyword')
+        spec.equal(rows[8].color,markdown.palette.text)
+    end)
+
+    spec.it('blends diff rows into all real themes and refreshes cached rows on theme changes',function()
+        local handle=assert(io.open('scripts/xagent/gui.lua','rb'))
+        local gui=handle:read('*a'); handle:close()
+        local first=assert(gui:find('local function unpack_color',1,true))
+        local last=assert(gui:find('-- Vertical',first,true))
+        local helpers=assert(load(gui:sub(first,last-1)..'\nreturn {unpack_color=unpack_color,shift=shift,mix=mix,luma=luma}'))()
+        first=assert(gui:find('local function apply_theme(name)',1,true))
+        last=assert(gui:find('local function get_cwd()',first,true))
+        local styles,constant={},0
+        local rg=setmetatable({},{__index=function(t,key) constant=constant+1; rawset(t,key,constant); return constant end})
+        rg.set_style=function(control,property,value)
+            styles[control]=styles[control] or {}; styles[control][property]=value
+        end
+        rg.get_style=function(control,property) return (styles[control] or {})[property] or 0 end
+        rg.measure_text=function(s) return utf8.len(s)*10 end
+        local view=transcript.new_view({raygui=rg})
+        local saved={palette=markdown.palette,bg=markdown.code_bg,cards=transcript.card_colors,
+            links=transcript.link_color,roles={}}
+        for role,color in pairs(transcript.role_colors) do saved.roles[role]=color end
+        local env=setmetatable({raygui=rg,markdown=markdown,transcript=transcript,FONT_SIZE=16,
+            S={tabs={{view=view}}},THEME_FILE='unused',
+            fs={home=function() return '.' end,mkdirp=function() end,write_file=function() end},
+            require=function(name) return dofile('tools/'..name:gsub('%.','/')..'.lua') end}, {__index=_G})
+        for key,value in pairs(helpers) do env[key]=value end
+        local apply=assert(load(gui:sub(first,last-1)..'\nreturn apply_theme','@theme-preview','t',env))()
+        local entry={role='tool_result',text='diff --git a/a.lua b/a.lua\n--- a/a.lua\n+++ b/a.lua\n@@ -1 +1 @@\n-local old = 1\n+local new = "text"'}
+        local backgrounds,cards={},{}
+        local ok,err=pcall(function()
+            local previous
+            for _,name in ipairs({'soft','sand','candy','cyber','dark','soft'}) do
+                apply(name)
+                cards[name]=transcript.card_colors.assistant
+                if name=='sand' or name=='candy' then
+                    local header,canvas=env.S.header_bg,env.S.view_bg
+                    local depth=helpers.luma(canvas)-helpers.luma(header)
+                    spec.truthy(depth>0 and depth<24,'slightly darker theme-colored title bar: '..name)
+                    if name=='sand' then spec.truthy(header[1]>header[2] and header[2]>header[3])
+                    else spec.truthy(header[1]>header[3] and header[3]>header[2]) end
+                end
+                local rows=view:entry_rows(entry,600)
+                spec.truthy(rows~=previous,'theme change must rebuild cached rows: '..name)
+                previous=rows
+                local base=markdown.code_bg
+                for _,row in ipairs(rows) do
+                    if row.diff then
+                        local changed=false
+                        for i=1,3 do
+                            spec.truthy(math.abs(row.bg[i]-base[i])<=26,'subtle theme-relative fill: '..name)
+                            changed=changed or row.bg[i]~=base[i]
+                        end
+                        spec.truthy(changed,'diff fill must remain distinguishable')
+                        spec.equal(helpers.luma(row.bg)<128,helpers.luma(base)<128,'preserve light/dark syntax palette')
+                        spec.equal(row.color,markdown.palette.text)
+                        spec.equal(row.syntax[2].kind,'keyword')
+                        if row.diff=='diff_add' then backgrounds[name]=table.concat(row.bg,',') end
+                    end
+                end
+            end
+            spec.truthy(backgrounds.sand~=backgrounds.soft,'warm and neutral themes retain different backgrounds')
+            spec.truthy(backgrounds.dark~=backgrounds.cyber,'neutral and blue dark themes retain different backgrounds')
+            spec.equal(table.concat(cards.soft,','),'255,255,255,255','soft retains its white response cards')
+            spec.truthy(cards.sand[1]>cards.sand[2] and cards.sand[2]>cards.sand[3],'sand response cards retain a warm tint')
+            spec.truthy(cards.candy[1]>cards.candy[3] and cards.candy[3]>cards.candy[2],'candy response cards retain a rose tint')
+            spec.truthy(table.concat(cards.sand,',')~=table.concat(cards.soft,','))
+            spec.truthy(table.concat(cards.candy,',')~=table.concat(cards.soft,','))
+        end)
+        markdown.palette,markdown.code_bg=saved.palette,saved.bg
+        transcript.card_colors,transcript.link_color=saved.cards,saved.links
+        for role,color in pairs(saved.roles) do transcript.role_colors[role]=color end
+        assert(ok,err)
+    end)
 
     spec.it('recognizes mobile language paths and fence aliases', function()
         for _, path in ipairs({'a.lua','a.h','a.hpp','a.py','a.java','a.kt','a.go','a.jsx',

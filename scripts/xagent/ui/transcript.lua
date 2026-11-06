@@ -198,7 +198,7 @@ function View:entry_rows(entry, width)
             table_header = true
             if ll.code_start then
                 rows[#rows + 1] = { text = ll.code.title or (ll.code.language ~= '' and ll.code.language or '代码'),
-                    color = M.card_colors.label, bg = ll.bg, code_header = ll.code, entry = entry }
+                    color = M.card_colors.label, bg = markdown.code_bg, code_header = ll.code, entry = entry }
             end
             local wrapped
             local gutter = ll.number and math.min(width * .3, measure('000000') + 12) or 0
@@ -225,7 +225,7 @@ function View:entry_rows(entry, width)
                     if a <= b then syntax[#syntax + 1] = { first = a - first + 1, last = b - first + 1, kind = span.kind } end
                 end
                 offset = first + #sl
-                rows[#rows + 1] = { text = sl, color = ll.color, bg = ll.bg,
+                rows[#rows + 1] = { text = sl, color = ll.color, bg = ll.bg, diff = ll.diff,
                     bold = ll.bold, bold_spans = bold_spans, syntax = syntax,
                     number = part == 1 and ll.number or nil, gutter = gutter, code = ll.code, entry = entry }
             end
@@ -478,7 +478,8 @@ function View:draw(entries, x, y, w, h)
             end
         elseif r.cells then
             local fill = r.table_header and M.card_colors.user or M.card_colors.assistant
-            local border = markdown.palette.hr
+            local rule = markdown.palette.hr
+            local border = { rule[1], rule[2], rule[3], 65 }
             for col, value in ipairs(r.cells) do
                 local cx = text_x + (col - 1) * r.cell_width
                 rg.draw_rectangle(cx, ly, r.cell_width, self.line_h, table.unpack(fill))
@@ -493,6 +494,9 @@ function View:draw(entries, x, y, w, h)
         elseif r.text and (r.text ~= '' or r.bg) then
             if r.bg then
                 rg.draw_rectangle(text_x, ly - 1, width, self.line_h, table.unpack(r.bg))
+            end
+            if r.diff then
+                rg.draw_rectangle(text_x, ly - 1, 3, self.line_h, table.unpack(source.color(r.diff,r.bg)))
             end
             local draw_x = text_x + (r.bg and 8 or 0)
             if r.label or r.code_header then

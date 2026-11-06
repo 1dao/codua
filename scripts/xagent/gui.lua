@@ -1302,7 +1302,8 @@ local function apply_theme(name)
         or (dark and shift(bg, 16) or shift(bg, -14))
     transcript.card_colors = {
         user = name == 'soft' and { 239, 247, 244, 255 } or mix(bg, accent, dark and 0.18 or 0.10),
-        assistant = dark and shift(bg, 8) or { 255, 255, 255, 255 },
+        assistant = name == 'soft' and { 255, 255, 255, 255 }
+            or (dark and shift(bg, 8) or mix(base, accent, 0.06)),
         label = accent,
     }
     transcript.link_color = accent
@@ -1315,7 +1316,8 @@ local function apply_theme(name)
     transcript.role_colors.error       = { 220, 90, 90, 255 }
 
     S.view_bg = bg
-    S.header_bg = name == 'soft' and { 230, 235, 233, 255 } or base
+    S.header_bg = name == 'soft' and { 230, 235, 233, 255 }
+        or ((name == 'sand' or name == 'candy') and mix(bg, accent, 0.12) or base)
     S.sidebar_bg = name == 'soft' and { 250, 248, 248, 255 } or shift(bg, dark and 8 or -8)
     for _, tab in ipairs(S.tabs) do
         if tab.view then tab.view.bg = bg; tab.view:invalidate() end

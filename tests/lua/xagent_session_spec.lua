@@ -108,15 +108,24 @@ end)
 spec.describe('separate instructions and learned memory', function()
     local memory_write = require('xagent.tools.memory_write')
     local system_prompt = require('xagent.context.system_prompt')
+    local preferences = require('xagent.context.preferences')
     local dir = '_xa_memory_separation_test'
     local files = { 'AGENTS.md', 'AGENT.md', 'CLAUDE.md', 'child/AGENT.md',
-        '.xagent/memory/lessons_learned.md' }
+        '.xagent/memory/lessons_learned.md', '.xagent/memory/preferences.json',
+        'global/.xagent/memory/preferences.json', 'other/.xagent/memory/preferences.json' }
     local function with_workspace(fn)
+        local original_path = preferences.path
+        -- Never read or write the developer's real global preference store.
+        preferences.path = function(cwd, scope)
+            return original_path(scope == 'global' and (dir .. '/global') or cwd, 'project')
+        end
         fs.mkdirp(dir .. '/child')
         local ok, err = pcall(fn)
+        preferences.path = original_path
         for _, file in ipairs(files) do os.remove(dir .. '/' .. file) end
         -- Only remove these known empty fixture directories, never recursively.
-        for _, suffix in ipairs({ '/.xagent/memory', '/.xagent', '/child', '' }) do
+        for _, suffix in ipairs({ '/global/.xagent/memory', '/global/.xagent', '/global',
+            '/other/.xagent/memory', '/other/.xagent', '/other', '/.xagent/memory', '/.xagent', '/child', '' }) do
             local p = dir .. suffix
             if package.config:sub(1, 1) == '\\' then os.execute('rmdir "' .. p .. '" >nul 2>nul')
             else os.execute('rmdir "' .. p .. '" >/dev/null 2>&1') end
@@ -273,6 +282,175 @@ spec.describe('separate instructions and learned memory', function()
             spec.contains(context,'Rust recent')
             spec.nil_value(context:find('Rust old',1,true))
             spec.truthy(#context <= 4096)
+        end)
+    end)
+
+    local function preference(scope, content)
+        return {type='user',scope=scope,key='commit_message.languages',name='提交日志语言',
+            content=content or '生成提交日志时，提供中文和英文两份独立版本。',topics={'生成日志','提交日志','commit message','git log'}}
+    end
+
+    spec.it('defaults explicit preferences to project scope and reuses them across sessions', function()
+        with_workspace(function()
+            local result=memory_write.call(preference(nil),{cwd=dir})
+            spec.truthy(not result.is_error,result.content)
+            spec.contains(result.content,'project, key=commit_message.languages')
+            spec.nil_value(fs.read_file(preferences.path(dir,'global')))
+            spec.nil_value(fs.read_file(project_md.memory_path(dir)))
+            local memory=require('xagent.context.memory')
+            local first=memory.prepare('BASE',dir,'生成日志')
+            spec.contains(first,'中文和英文两份')
+            spec.contains(first,'[project]')
+            spec.contains(first,'Current explicit requests and project instructions take precedence')
+            spec.equal(memory.prepare('BASE',dir..'/other','生成日志'),'BASE','project preferences must not leak')
+        end)
+    end)
+
+    spec.it('writes preferences with repeated separators in a Windows absolute workspace path', function()
+        with_workspace(function()
+            local absolute = require('xutils').cwd() .. '/' .. dir
+            if package.config:sub(1,1) == '\\' then absolute = absolute:gsub('[/\\]', '\\\\') end
+            local result = memory_write.call(preference(nil),{cwd=absolute})
+            spec.truthy(not result.is_error,result.content)
+            spec.contains(assert(fs.read_file(preferences.path(absolute,'project'))),'commit_message.languages')
+            spec.nil_value(preferences.path(absolute,'project'):find('\\',1,true))
+            spec.contains(require('xagent.context.memory').prepare('BASE',absolute,'生成日志'),'中文和英文两份')
+        end)
+    end)
+
+    spec.it('normalizes drive roots and preserves UNC path prefixes', function()
+        spec.equal(preferences.path('C:\\\\','project'),'C:/.xagent/memory/preferences.json')
+        spec.equal(preferences.path('C:\\\\work//repo\\','project'),'C:/work/repo/.xagent/memory/preferences.json')
+        spec.equal(preferences.path('\\\\server\\share\\repo','project'),'//server/share/repo/.xagent/memory/preferences.json')
+    end)
+
+    spec.it('makes explicit global preferences available to other projects with bilingual topic aliases', function()
+        with_workspace(function()
+            local result=memory_write.call(preference('global'),{cwd=dir})
+            spec.truthy(not result.is_error,result.content)
+            spec.nil_value(fs.read_file(preferences.path(dir,'project')))
+            local memory=require('xagent.context.memory')
+            local context=memory.prepare('BASE',dir..'/other','Generate a commit message')
+            spec.contains(context,'中文和英文两份')
+            spec.contains(context,'[global]')
+            spec.equal(memory.prepare('BASE',dir..'/other','SQLite database migration'),'BASE')
+        end)
+    end)
+
+    spec.it('replaces a conflicting preference under the same key instead of appending contradictory rules', function()
+        with_workspace(function()
+            assert(not memory_write.call(preference(nil),{cwd=dir}).is_error)
+            local correction=preference(nil,'以后生成提交日志只提供中文。')
+            correction.type,correction.topics='feedback',nil
+            local result=memory_write.call(correction,{cwd=dir})
+            spec.contains(result.content,'updated')
+            local stored=assert(fs.read_file(preferences.path(dir,'project')))
+            spec.nil_value(stored:find('中文和英文两份',1,true))
+            local context=require('xagent.context.memory').prepare('BASE',dir,'commit message')
+            spec.contains(context,'只提供中文')
+            spec.nil_value(context:find('中文和英文两份',1,true))
+            spec.equal(#assert(preferences.active(dir)),1)
+        end)
+    end)
+
+    spec.it('resolves project overrides before ranking while retaining the global default elsewhere', function()
+        with_workspace(function()
+            assert(not memory_write.call(preference('global'),{cwd=dir}).is_error)
+            assert(not memory_write.call(preference('project','这个项目的提交日志只提供英文。'),{cwd=dir}).is_error)
+            local memory=require('xagent.context.memory')
+            local context=memory.prepare('BASE',dir,'生成提交日志中文和英文两份')
+            spec.contains(context,'只提供英文')
+            spec.nil_value(context:find('中文和英文两份',1,true))
+            spec.contains(memory.prepare('BASE',dir..'/other','生成日志'),'中文和英文两份')
+        end)
+    end)
+
+    spec.it('preserves Markdown headings inside preferences and shares the total context budget', function()
+        with_workspace(function()
+            local input=preference('project','## 输出要求\n提交日志提供中英文双份。\n## 格式\n分别使用代码块。')
+            assert(not memory_write.call(input,{cwd=dir}).is_error)
+            assert(not memory_write.call({name='提交日志经验',content=string.rep('提交日志经验。',300)},{cwd=dir}).is_error)
+            local context=require('xagent.context.memory').prepare('BASE',dir,'生成日志')
+            spec.contains(context,'## 格式')
+            spec.contains(context,'中英文双份')
+            spec.truthy(#context - #'BASE\n\n' <= 4096)
+            spec.truthy(utf8.len(context))
+        end)
+    end)
+
+    spec.it('rejects invalid scopes and unkeyed corrections without writing any preference', function()
+        with_workspace(function()
+            local input=preference(nil)
+            input.key=nil
+            spec.truthy(memory_write.call(input,{cwd=dir}).is_error)
+            input=preference('everywhere')
+            spec.truthy(memory_write.call(input,{cwd=dir}).is_error)
+            spec.truthy(memory_write.call({name='inferred',content='guess',scope='global'},{cwd=dir}).is_error)
+            spec.nil_value(fs.read_file(preferences.path(dir,'project')))
+            spec.nil_value(fs.read_file(preferences.path(dir,'global')))
+        end)
+    end)
+
+    spec.it('refuses to overwrite corrupt preference stores', function()
+        with_workspace(function()
+            fs.mkdirp(dir..'/.xagent/memory')
+            local file=preferences.path(dir,'project')
+            assert(fs.write_file(file,'{broken-json'))
+            spec.truthy(memory_write.call(preference(nil),{cwd=dir}).is_error)
+            spec.equal(fs.read_file(file),'{broken-json')
+            spec.equal(require('xagent.context.memory').prepare('BASE',dir,'生成日志'),'BASE')
+        end)
+    end)
+
+    spec.it('keeps the previous value if atomic preference replacement fails', function()
+        with_workspace(function()
+            assert(not memory_write.call(preference(nil),{cwd=dir}).is_error)
+            local utils=require('xutils')
+            local replace=utils.replace_file
+            utils.replace_file=function() return nil,'fixture replacement failure' end
+            local ok,result=pcall(memory_write.call,preference(nil,'只提供中文'),{cwd=dir})
+            utils.replace_file=replace
+            assert(ok,result)
+            spec.truthy(result.is_error)
+            spec.contains(assert(fs.read_file(preferences.path(dir,'project'))),'中文和英文两份')
+        end)
+    end)
+
+    spec.it('persists a model-issued correction through the real tool loop and injects it into a new task', function()
+        with_workspace(function()
+            local registry=require('xagent.tools.registry')
+            local provider=require('xagent.llm.provider')
+            local old_tool,stream=registry.find('MemoryWrite'),provider.stream_message
+            local calls,last_system=0,nil
+            registry.register(memory_write)
+            provider.stream_message=function(_,params,cb)
+                calls=calls+1
+                last_system=params.system
+                local tool=calls==1
+                cb.on_done({message={role='assistant',content=tool and
+                    {{type='tool_use',id='remember',name='MemoryWrite',input=preference(nil)}} or
+                    {{type='text',text='done'}}},stop_reason=tool and 'tool_use' or 'end_turn',usage={}})
+            end
+            local ok,err=pcall(function()
+                local s=session.new({cfg={},cwd=dir,system=system_prompt.build({cwd=dir}),tools=registry.to_api_params()})
+                s:add_user('记住以后生成日志要中英文双份')
+                local co=coroutine.create(function() s:run() end)
+                local ran,failure=coroutine.resume(co); assert(ran,failure)
+                spec.equal(coroutine.status(co),'dead')
+                spec.equal(calls,2)
+                local fresh=session.new({cfg={},cwd=dir,system=s.system,tools=s.tools})
+                fresh:add_user('生成日志')
+                co=coroutine.create(function() fresh:run() end)
+                ran,failure=coroutine.resume(co); assert(ran,failure)
+                spec.contains(last_system,'中文和英文两份')
+                spec.contains(last_system,'use MemoryWrite before finishing')
+                spec.contains(last_system,'Use global scope only for an explicit all-projects/global request')
+                spec.contains(last_system,'Treat this-time-only requests as temporary and never persist them')
+            end)
+            provider.stream_message=stream
+            registry.unregister('MemoryWrite')
+            if old_tool then registry.register(old_tool) end
+            assert(ok,err)
         end)
     end)
 end)

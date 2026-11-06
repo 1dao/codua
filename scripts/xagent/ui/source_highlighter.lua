@@ -32,6 +32,7 @@ language('Shell', 'sh bash zsh ksh bashrc zshrc profile bash_profile shellscript
 language('Batch', 'bat cmd dosbatch batchfile', 'if else for in do goto call exit not exist defined errorlevel equ neq lss leq gtr geq setlocal endlocal enabledelayedexpansion disabledelayedexpansion', { batch = true })
 language('Makefile', 'mk mak make', 'include define endef ifdef ifndef ifeq ifneq else endif override export unexport private vpath', { line = '#', shell = true })
 language('JSON', 'json jsonc', '', { line = '//', block = true })
+language('Diff', 'diff patch', '', { diff = true })
 local constants = words('nil true false null nullptr NULL None True False undefined NaN Infinity iota')
 local types = words('void char short int long float double signed unsigned bool size_t string boolean number any unknown never self cls print pairs ipairs require assert tostring tonumber table math os io utf8 String Object Array List Map Set Promise console Int Boolean Unit echo printf cd pwd export local set copy del move mkdir')
 
@@ -50,18 +51,98 @@ end
 -- Both palettes keep comments and strings readable on the active code surface.
 local dark = { keyword = {198,155,255,255}, type = {111,202,222,255}, constant = {237,173,105,255},
     string = {158,211,151,255}, number = {237,173,105,255}, comment = {147,157,167,255},
-    preprocessor = {218,162,226,255}, ['function'] = {235,211,143,255}, tag = {111,177,255,255}, attribute = {111,202,222,255} }
+    preprocessor = {218,162,226,255}, ['function'] = {235,211,143,255}, tag = {111,177,255,255}, attribute = {111,202,222,255},
+    diff_add = {132,218,151,255}, diff_delete = {255,151,151,255}, diff_header = {134,185,255,255}, diff_hunk = {111,202,222,255} }
 local light = { keyword = {126,55,163,255}, type = {0,108,135,255}, constant = {160,79,14,255},
     string = {42,116,61,255}, number = {160,79,14,255}, comment = {100,111,117,255},
-    preprocessor = {145,61,135,255}, ['function'] = {134,94,12,255}, tag = {35,91,171,255}, attribute = {0,108,135,255} }
+    preprocessor = {145,61,135,255}, ['function'] = {134,94,12,255}, tag = {35,91,171,255}, attribute = {0,108,135,255},
+    diff_add = {27,115,54,255}, diff_delete = {180,47,47,255}, diff_header = {35,91,171,255}, diff_hunk = {0,108,135,255} }
 function M.color(kind, bg)
     local palette = (bg[1] * .299 + bg[2] * .587 + bg[3] * .114 > 128) and light or dark
     return palette[kind]
 end
 
+function M.diff_background(kind, bg)
+    if kind ~= 'diff_add' and kind ~= 'diff_delete' then return bg end
+    -- Tint the actual theme surface instead of replacing it with a fixed red
+    -- or green panel. Warm, cool and dark themes retain their original tone.
+    local bright = bg[1] * .299 + bg[2] * .587 + bg[3] * .114 > 128
+    local accent, amount = M.color(kind,bg), bright and .08 or .10
+    local result = {0,0,0,bg[4] or 255}
+    for i=1,3 do result[i]=math.floor(bg[i]+(accent[i]-bg[i])*amount+.5) end
+    return result
+end
+
 function M.tokenize(s, lang, depth)
     depth = depth or 0
     if not lang or #s > 200000 or depth >= 8 then return {} end
+    if lang.diff then
+        local out, offset, in_hunk, old_lang, new_lang = {}, 0, false, nil, nil
+        local old_rows, new_rows = {}, {}
+        local function emit(first,last,kind)
+            if first <= last then out[#out+1] = {first=first,last=last,kind=kind} end
+        end
+        local function paint(rows, embedded)
+            local lines = {}
+            for i,row in ipairs(rows) do lines[i] = row.body end
+            local tokens = M.tokenize(table.concat(lines,'\n'),embedded,depth+1)
+            local start,cursor = 0,1
+            for _,row in ipairs(rows) do
+                while tokens[cursor] and tokens[cursor].last <= start do cursor=cursor+1 end
+                local j=cursor
+                while tokens[j] and tokens[j].first <= start+#row.body do
+                    local token=tokens[j]
+                    if row.paint then emit(row.offset+1+math.max(1,token.first-start),
+                        row.offset+1+math.min(#row.body,token.last-start),token.kind) end
+                    j=j+1
+                end
+                start=start+#row.body+1
+            end
+        end
+        local function flush()
+            -- Lex the old and new hunk independently so removed comment/string
+            -- delimiters cannot change the syntax of added code (and vice versa).
+            paint(old_rows,old_lang)
+            paint(new_rows,new_lang or old_lang)
+            old_rows,new_rows={},{}
+        end
+        for line in (s .. '\n'):gmatch('(.-)\n') do
+            local kind
+            if line:match('^diff %-%-git ') or line:match('^Index: ') then
+                flush()
+                kind, in_hunk, old_lang, new_lang = 'diff_header', false, nil, nil
+            elseif line:match('^@@') then
+                flush()
+                kind, in_hunk = 'diff_hunk', true
+            elseif not in_hunk and (line:match('^%-%-%- ') or line:match('^%+%+%+ ')) then
+                kind = 'diff_header'
+                local path = line:sub(5):match('^([^\t]+)')
+                if line:sub(1,1)=='-' then old_lang=M.language(path or '')
+                else new_lang=M.language(path or '') end
+            elseif line:sub(1,1) == '+' then kind = 'diff_add'
+            elseif line:sub(1,1) == '-' then kind = 'diff_delete'
+            elseif line:match('^index ') or line:match('^\\ No newline') or
+                line:match('^new file mode ') or line:match('^deleted file mode ') or
+                line:match('^old mode ') or line:match('^new mode ') or
+                line:match('^rename ') or line:match('^copy ') or line:match('^similarity index ') or
+                line:match('^Binary files ') or line == 'GIT binary patch' then kind = 'comment' end
+            if kind == 'diff_add' or kind == 'diff_delete' then
+                emit(offset+1,offset+1,kind)
+                if in_hunk then
+                    local rows=kind=='diff_add' and new_rows or old_rows
+                    rows[#rows+1]={body=line:sub(2),offset=offset,paint=true}
+                end
+            elseif kind then emit(offset+1,offset+#line,kind)
+            elseif in_hunk and line:sub(1,1)==' ' then
+                old_rows[#old_rows+1]={body=line:sub(2),offset=offset,paint=false}
+                new_rows[#new_rows+1]={body=line:sub(2),offset=offset,paint=true}
+            end
+            offset = offset + #line + 1
+        end
+        flush()
+        table.sort(out,function(a,b) return a.first<b.first end)
+        return out
+    end
     if lang.markdown then
         local out, offset, fence, embedded, chunk, chunk_start = {}, 0, nil, nil, {}, 1
         local function token(first, last, kind)
