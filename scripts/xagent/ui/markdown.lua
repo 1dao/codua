@@ -123,7 +123,7 @@ local function classify(line, P)
     end
 
     if line:match('^%s*[%-%*_]%s*[%-%*_]%s*[%-%*_][%s%-%*_]*$') then
-        return { text = string.rep('─', 48), color = P.hr }   -- horizontal rule
+        return { text = '', color = P.hr, hr = true }
     end
 
     local q = line:match('^%s*>%s?(.*)$')

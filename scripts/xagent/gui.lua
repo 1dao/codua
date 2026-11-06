@@ -2728,8 +2728,10 @@ local function draw_history_sidebar(x0, H, tab)
                     -- there must not also load the session.
                     local over_row = over_list and my >= ry and my < ry + rh
                     local over_kebab = over_row and mx >= kx and mx < kx + kw
-                    local clicked = raygui.button(rx, ry, title_w, rh, '')
-                    local tcol = (tab.sess and tab.sess.id == it.id) and accent_col() or txt
+                    local active = tab.sess and tab.sess.id == it.id
+                    local row_bg = active and mix(S.sidebar_bg, accent_col(), 0.16) or S.sidebar_bg
+                    local clicked = flat_button(rx, ry, title_w, rh, '', row_bg)
+                    local tcol = active and accent_col() or txt
                     draw_text_col(fit_label(it.title, title_w - 24 - (over_row and kw or 0)),
                         rx + 10, ry + 5, FONT_SIZE, tcol)
                     local when = (tonumber(it.created_at) or 0) > 0

@@ -222,6 +222,20 @@ spec.describe('markdown', function()
         spec.equal(out[1].color, P.bullet)
     end)
 
+    spec.it('keeps horizontal rules on one row when the viewport shrinks', function()
+        local view = transcript.new_view({raygui={measure_text=function(s) return utf8.len(s)*10 end}})
+        local entry = {role='assistant',text='---'}
+        for _, width in ipairs({800, 80, 20, 800}) do
+            local rows = view:entry_rows(entry, width)
+            spec.equal(#rows, 1)
+            spec.truthy(rows[1].hr)
+            spec.equal(rows[1].text, '')
+        end
+        local fenced = markdown.render('```\n---\n```')
+        spec.nil_value(fenced[1].hr)
+        spec.equal(fenced[1].text, '---')
+    end)
+
     spec.it('keeps table pipes and body text', function()
         local out = markdown.render('| a | b |\nplain line')
         spec.equal(out[1].text, '| a | b |')

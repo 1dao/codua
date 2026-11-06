@@ -178,7 +178,10 @@ function View:entry_rows(entry, width)
     local logical = self:logical_lines(entry)
     local table_header = true
     for _, ll in ipairs(logical) do
-        if ll.cells then
+        if ll.hr then
+            table_header = true
+            rows[#rows + 1] = { text = '', hr = true, color = ll.color, entry = entry }
+        elseif ll.cells then
             if not ll.separator then
                 local cell_width = width / math.max(1, #ll.cells)
                 local columns, count = {}, 1
@@ -476,6 +479,8 @@ function View:draw(entries, x, y, w, h)
                     self.on_copy(r.copy)
                 end
             end
+        elseif r.hr then
+            rg.draw_rectangle(text_x, math.floor(ly + self.line_h / 2), width, 1, table.unpack(r.color))
         elseif r.cells then
             local fill = r.table_header and M.card_colors.user or M.card_colors.assistant
             local rule = markdown.palette.hr
