@@ -466,7 +466,8 @@ local function on_event(tab, ev)
         flush_tail(tab)
         local c = (ev.result and ev.result.content) or ''
         if type(c) ~= 'string' then c = '[non-text result]' end
-        if #c > 600 then c = c:sub(1, 600) .. '\n  ...' end
+        -- Listings need their file headers and source rows together for syntax
+        -- highlighting; the transcript already virtualizes off-screen rows.
         add(tab, 'tool_result', c)
     elseif ev.type == 'budget' then
         tab.budget = ev.budget
@@ -1751,22 +1752,25 @@ local free_model_presets = {
       url = 'https://integrate.api.nvidia.com/v1', model = 'nvidia/nemotron-3-ultra-550b-a55b',
       signup = 'https://build.nvidia.com/settings/api-keys',
       key_url = 'https://build.nvidia.com/settings/api-keys',
-      instruction = '完成邮箱登录和验证后，点击 Generate API Key' },
+      instruction = '完成邮箱登录和验证后，点击 Generate API Key',
+      vision = false },
     { label = '智谱', name = 'GLM-4.7-Flash (智谱)',
       url = 'https://open.bigmodel.cn/api/paas/v4', model = 'glm-4.7-flash',
       signup = 'https://bigmodel.cn', key_url = 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys',
-      instruction = '在 API Key 管理页创建密钥' },
+      instruction = '在 API Key 管理页创建密钥',
+      vision = true },
     { label = 'OpenRouter', choice_label = 'Cohere North Mini Code (OpenRouter)',
       name = 'Cohere North Mini Code (OpenRouter)',
       url = 'https://openrouter.ai/api/v1', model = 'cohere/north-mini-code:free',
       signup = 'https://openrouter.ai', key_url = 'https://openrouter.ai/keys',
-      instruction = '在 Keys 页面创建 API Key' },
+      instruction = '在 Keys 页面创建 API Key',
+      vision = false },
 }
 
 local function select_free_model(f, index)
     local p = free_model_presets[index]
     f.free_provider = index
-    f.auth, f.name, f.url, f.model, f.api_format = 'token', p.name, p.url, p.model, 'openai'
+    f.auth, f.name, f.url, f.model, f.api_format, f.vision = 'token', p.name, p.url, p.model, 'openai', p.vision
     -- A key belongs to its provider; never carry it into a different account.
     f.token, f.token_e, f.err, f.free_dropdown = '', false, nil, false
 end
@@ -3108,7 +3112,7 @@ local function __init()
     new_tab(S.profiles[1], cwd)
     local pmd = project_md.load(cwd)
     if pmd and T().cfg.api_key and T().cfg.api_key ~= '' then
-        add(T(), 'system', '（已加载 project memory）')
+        add(T(), 'system', '（已加载项目指令）')
     end
     S.started = true
 

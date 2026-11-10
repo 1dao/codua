@@ -175,7 +175,7 @@ function M.infer_auth_style(url, api_format)
 end
 
 -- The fields a GUI edit may change (on a user model or as a cfg override).
-local EDITABLE = { 'name', 'base_url', 'model', 'api_format', 'api_key', 'proxy', 'auth_type' }
+local EDITABLE = { 'name', 'base_url', 'model', 'api_format', 'api_key', 'proxy', 'auth_type', 'vision' }
 
 -- Read models.json. Tolerant of a bare array (the oldest format).
 local function read_store()
@@ -213,7 +213,7 @@ local function write_store(store)
         clean[#clean + 1] = { id = m.id or new_id(), name = m.name, base_url = m.base_url,
             model = m.model, api_format = m.api_format, auth_style = m.auth_style,
             max_tokens_param = m.max_tokens_param, api_key = m.api_key, proxy = m.proxy,
-            prompt_cache = m.prompt_cache, auth_type = m.auth_type }
+            prompt_cache = m.prompt_cache, auth_type = m.auth_type, vision = m.vision }
     end
     local out = { models = clean }
     if next(store.overrides) then out.overrides = store.overrides end
@@ -239,6 +239,7 @@ function M.load_user_models()
             auth_type  = m.auth_type,
             proxy_own  = m.proxy,
             prompt_cache = M.parse_prompt_cache(m.prompt_cache),
+            vision     = m.vision,
             verify     = true,
         }
     end
@@ -251,7 +252,7 @@ local function nonblank(s)
 end
 
 -- Append a user model. m = { name?, base_url, model, api_key?, api_format?,
--- auth_style?, proxy?, auth_type? }. auth_type 'claude' = Claude account login.
+-- auth_style?, proxy?, auth_type?, vision? }. auth_type 'claude' = Claude account login.
 function M.add_user_model(m)
     local store = read_store()
     local api_format = resolve_api_format(m.api_format, m.base_url)
@@ -265,6 +266,7 @@ function M.add_user_model(m)
         api_key    = nonblank(m.api_key),
         proxy      = nonblank(m.proxy),
         auth_type  = nonblank(m.auth_type),
+        vision     = m.vision,
     }
     return write_store(store)
 end
@@ -291,6 +293,7 @@ function M.update_user_model(index, e)
     if nonblank(e.api_key) then m.api_key = trim(e.api_key) end
     if e.proxy ~= nil then m.proxy = nonblank(e.proxy) end
     if e.auth_type ~= nil then m.auth_type = nonblank(e.auth_type) end
+    if e.vision ~= nil then m.vision = e.vision end
     -- An explicit protocol wins; a moved endpoint re-infers it; otherwise keep.
     if nonblank(e.api_format) then
         m.api_format = trim(e.api_format):lower()
