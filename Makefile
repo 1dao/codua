@@ -3,7 +3,7 @@ SHELL := cmd.exe
 .SHELLFLAGS := /D /C
 endif
 
-.PHONY: xnet
+.PHONY: xnet gui
 xnet:
 ifeq ($(OS),Windows_NT)
 	call .\build.bat
@@ -12,4 +12,15 @@ else
 	$(MAKE) -C core BUILD_MODE=release WITH_XPROC=1 xnet
 	install -d bin
 	install -m 755 core/bin/xnet bin/xnet
+endif
+
+gui: xnet
+
+ifeq ($(OS),Windows_NT)
+.PHONY: xui
+xui:
+	$(if $(wildcard core/3rd/libdeflate/libdeflate.h),,$(error Run git submodule update --init --recursive first))
+	$(if $(wildcard xui/Makefile),,$(error Place the xui source checkout in the xui directory first))
+	$(MAKE) -C xui CC=gcc BUILD_MODE=release OBJ_DIR=obj/codua_mingw BIN_DIR=bin/codua_mingw XNET_ROOT=../core embed
+	$(MAKE) -C core -f Makefile -f ../tools/codua_xui.mk SHELL=sh.exe "RM=rm -rf" "MV=mv -f" CC=gcc BUILD_MODE=release LUA_BACKEND=minilua WITH_XPROC=1 OBJ_DIR=obj/codua_xui BIN_DIR=bin/codua_xui TARGET_LIB=obj/codua_xui/libxnet.a codua_xui
 endif

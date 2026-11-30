@@ -1,0 +1,29 @@
+# Included after the pinned core Makefile and evaluated from the core directory.
+CODUA_XUI := ../bin/codua_xui.exe
+CODUA_XUI_BUILD := $(BIN_DIR)/codua_xui_build.exe
+CODUA_XUI_RESOURCE := $(BIN_DIR)/codua_xui.res.o
+XUI_LIB_DIR := ../xui/bin/codua_mingw
+XUI_LIBS := $(addprefix $(XUI_LIB_DIR)/libxui,_embed.a _win32.a _d3d11.a _layout.a .a)
+XUI_SYSTEM_LIBS := -ld3d11 -ldxgi -ld2d1 -ldwrite -luser32 -lshell32 -lgdi32 \
+    -lcomctl32 -lole32 -luuid -ldwmapi -ladvapi32 -lwinhttp
+CODUA_RUNNER := ../tools/codua_xui_main.c
+CODUA_RUNTIME_SOURCES := $(XNET_LUA_SRC) $(XNET_DEBUG_SRC) $(XNET_UTIL_SRC) $(XNET_HTTPS_SRC) $(XNET_CRYPTO_SRC) $(RPMALLOC_SRC)
+
+.PHONY: codua_xui
+codua_xui: $(CODUA_XUI) ../bin/chat.layout.json
+
+$(CODUA_XUI): $(CODUA_RUNNER) xlua/xnet_main.c 3rd/minilua.h $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CONFIG_STAMP) \
+    $(XUI_LIBS) $(CODUA_XUI_RESOURCE) ../tools/codua_xui.mk | ../bin
+	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(XNET_CFLAGS) $(XNET_DEFS) -static -o $(CODUA_XUI_BUILD) \
+	    $(CODUA_RUNNER) $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CODUA_XUI_RESOURCE) \
+	    $(XUI_LIBS) $(SYS_LDFLAGS) $(XUI_SYSTEM_LIBS)
+	$(MV) $(CODUA_XUI_BUILD) $@
+
+$(CODUA_XUI_RESOURCE): ../tools/codua_xui.rc ../tools/codua_xui.xml | $(BIN_DIR)
+	$(WINDRES) --include-dir ../tools --input $< --output $@ --output-format coff
+
+../bin/chat.layout.json: $(XUI_LIB_DIR)/chat.layout.json | ../bin
+	cp $< $@
+
+../bin:
+	$(MKDIR) $@

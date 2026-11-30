@@ -119,6 +119,7 @@ local function classify(line, P)
     if hashes then
         local row = styled(htext, P.heading)
         row.bold = true
+        row.heading_level = math.min(#hashes, 6)
         return row
     end
 
@@ -148,8 +149,7 @@ local function classify(line, P)
     return styled(line, P.text)
 end
 
--- render(text) -> list of { text, color, bg? }
-function M.render(text)
+local function render_rows(text, keep_code_blocks)
     local P = M.palette
     local out = {}
     local in_code = false
@@ -160,17 +160,29 @@ function M.render(text)
         if fence and not in_code then
             in_code = true
             block = { language = info, lines = {}, fence = fence }
+            if keep_code_blocks then out[#out + 1] = {code = block} end
         elseif in_code and fence and fence:sub(1, 1) == block.fence:sub(1, 1)
             and #fence >= #block.fence and info == '' then
             in_code = false
         elseif in_code then
-            out[#out + 1] = code_row(block, line)
+            if keep_code_blocks then block.lines[#block.lines + 1] = line
+            else out[#out + 1] = code_row(block, line) end
         else
             out[#out + 1] = classify(line, P)
         end
     end
-    return highlight(out)
+    if not keep_code_blocks then return highlight(out) end
+    for _, row in ipairs(out) do
+        if row.code then row.text = table.concat(row.code.lines, '\n') end
+    end
+    return out
 end
+
+-- render(text) -> list of { text, color, bg? }
+function M.render(text) return render_rows(text, false) end
+
+-- Native text views measure the original fenced code as one block.
+function M.blocks(text) return render_rows(text, true) end
 
 -- Recognize only the listing formats emitted by CodeExplore, Read and Grep.
 -- Prose stays literal, including unknown paths and Markdown-looking source.

@@ -319,16 +319,13 @@ function Session:to_table()
         transcript = self.transcript,
         skill_id = self.skill_id,
         parent_id = self.parent_id,
+        pinned = self.pinned,
+        archived = self.archived,
     }
 end
 
--- Persist to <dir>/<id>.json (dir defaults to ~/.xagent/sessions). Returns path.
-function Session:save(dir)
-    if not self:has_user_input() then return nil, 'empty session' end
-    dir = dir or M.dir()
-    fs.mkdirp(dir)
-    local path = dir .. '/' .. self.id .. '.json'
-    local encoded, encode_err = xutils.json_pack(self:to_table())
+local function write_session(path, dir, value)
+    local encoded, encode_err = xutils.json_pack(value)
     if not encoded then return nil, encode_err or 'session encoding failed' end
     -- Write a sibling temp file and replace, so an interrupted write leaves the
     -- last completed session intact instead of a truncated file.
@@ -342,6 +339,14 @@ function Session:save(dir)
     if ok then ok, err = xutils.replace_file(temporary, path) end
     if not ok then os.remove(temporary); return nil, err end
     return path
+end
+
+-- Persist to <dir>/<id>.json (dir defaults to ~/.xagent/sessions). Returns path.
+function Session:save(dir)
+    if not self:has_user_input() then return nil, 'empty session' end
+    dir = dir or M.dir()
+    fs.mkdirp(dir)
+    return write_session(dir .. '/' .. self.id .. '.json', dir, self:to_table())
 end
 
 -- Resumed sessions don't re-send historical images (heavy base64 on every
@@ -383,6 +388,8 @@ function M.load(path, opts)
     s.title = t.title
     s.skill_id = type(t.skill_id) == 'string' and t.skill_id or nil
     s.parent_id = t.parent_id
+    s.pinned = t.pinned == true or nil
+    s.archived = t.archived == true or nil
     return s
 end
 
@@ -416,6 +423,8 @@ function M.list(dir)
                 title = title,
                 cwd = t.cwd,
                 n = #(t.transcript or t.messages or {}),
+                pinned = t.pinned == true,
+                archived = t.archived == true,
             }
         end
     end
@@ -428,7 +437,16 @@ function M.rename(path, new_title)
     local t = data and xutils.json_unpack(data)
     if type(t) ~= 'table' then return nil, 'bad session file' end
     t.title = tostring(new_title or '')
-    return fs.write_file(path, xutils.json_pack(t))
+    return write_session(path, path:match('^(.*[/\\])') or '.', t)
+end
+
+function M.set_history_flag(path, flag, value)
+    assert(flag == 'pinned' or flag == 'archived', 'unknown history flag')
+    local data = fs.read_file(path)
+    local saved = data and xutils.json_unpack(data)
+    if type(saved) ~= 'table' then return nil, 'bad session file' end
+    saved[flag] = value == true or nil
+    return write_session(path, path:match('^(.*[/\\])') or '.', saved)
 end
 
 -- Delete a saved session file.
