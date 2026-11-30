@@ -317,11 +317,17 @@ local function update()
 end
 
 local function init()
-    package.cpath = 'xui/bin/lua/?.dll;xui/bin/lua/?.so;' .. package.cpath
+    local module_path = fs.is_windows and 'tools/?.dll' or 'xui/bin/lua/?.so'
+    package.cpath = module_path .. ';' .. package.cpath
     local xui = require('xui')
     local frontend = xutils.get_config('XUI_FRONTEND') or ''
     local use_lua = frontend == 'lua' or (frontend == '' and not xui.open_chat)
     assert(frontend == '' or frontend == 'lua' or frontend == 'native', 'XUI_FRONTEND must be native or lua')
+    if use_lua then
+        assert(xui.open, 'Use bin/xnet.exe scripts/xagent/xui.lua for the Lua UI')
+    else
+        assert(xui.open_chat, 'Use bin/codua_xui.exe for the native UI')
+    end
 
     assert(xnet.init())
     network_started = true
@@ -348,7 +354,6 @@ local function init()
         return
     end
 
-    assert(xui.open_chat, 'Native Codua chat requires the Windows xui host')
     local settings = require('xagent.ui.xui_settings')
     local layout = assert(fs.read_file('bin/chat.layout.json') or fs.read_file('xui/examples/chat.layout.json'),
         'Cannot read the native xui chat layout')

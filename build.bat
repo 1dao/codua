@@ -7,6 +7,10 @@ if not exist "%~dp0core\3rd\libdeflate\libdeflate.h" (
 )
 
 pushd "%~dp0core" || exit /b 1
+rem Export the Lua API used by Windows modules loaded into this runtime.
+rem Keep the import library under a separate name from the core build's cleanup.
+set "_CL_=%_CL_% /DLUA_BUILD_AS_DLL /DLUA_CORE="
+set "_LINK_=%_LINK_% /IMPLIB:bin\xnet_lua.lib"
 call build.bat release xnet xproc
 set "build_exit=%errorlevel%"
 popd

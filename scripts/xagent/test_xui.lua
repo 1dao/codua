@@ -159,6 +159,8 @@ local function init()
     end
 
     local native = require('xui')
+    assert(type(package.preload.xui) == 'function' and type(native.open_chat) == 'function' and not native.open,
+        'The native test requires the built-in C chat module')
     local open_chat = native.open_chat
     native.open_chat = function(...)
         setup_mcp_fixture()

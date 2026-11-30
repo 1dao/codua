@@ -1,13 +1,13 @@
 #include "xpoll.h"
 #include "3rd/minilua.h"
 
-int luaopen_xui(lua_State *lua);
+int luaopen_xui_native_chat(lua_State *lua);
 
 static void open_codua_libraries(lua_State *lua)
 {
     luaL_openlibs(lua);
     luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
-    lua_pushcfunction(lua, luaopen_xui);
+    lua_pushcfunction(lua, luaopen_xui_native_chat);
     lua_setfield(lua, -2, "xui");
     lua_pop(lua, 1);
 }
@@ -33,16 +33,18 @@ int main(int argc, char **argv)
         return run_xnet(argc - 1, argv + 1);
     }
 
-    const bool lua_ui = argc > 1 && strcmp(argv[1], "--lua-ui") == 0;
+    if (argc > 1 && strcmp(argv[1], "--lua-ui") == 0) {
+        fputs("Run bin/xnet.exe scripts/xagent/xui.lua to load the Lua UI.\n", stderr);
+        return 2;
+    }
+
     char entry[] = "scripts/xagent/xui.lua";
-    char frontend[] = "XUI_FRONTEND=lua";
-    char **args = calloc((size_t)argc + 3, sizeof(*args));
+    char **args = calloc((size_t)argc + 2, sizeof(*args));
     if (!args) return 1;
     int count = 0;
     args[count++] = argv[0];
     args[count++] = entry;
-    if (lua_ui) args[count++] = frontend;
-    for (int i = lua_ui ? 2 : 1; i < argc; ++i) args[count++] = argv[i];
+    for (int i = 1; i < argc; ++i) args[count++] = argv[i];
     const int result = run_xnet(count, args);
     free(args);
     return result;

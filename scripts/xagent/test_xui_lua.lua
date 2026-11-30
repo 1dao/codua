@@ -1,8 +1,11 @@
--- Run with bin/codua_xui.exe --script scripts/xagent/test_xui_lua.lua.
+-- Run with bin/xnet.exe scripts/xagent/test_xui_lua.lua.
 package.path = 'scripts/?.lua;' .. package.path
 
 local utils = require('xutils')
+package.cpath = 'tools/?.dll;xui/bin/lua/?.so;' .. package.cpath
 local xui = require('xui')
+assert(not package.preload.xui and type(xui.open) == 'function' and not xui.open_chat,
+    'The Lua test requires the shared xui window module')
 local app, fixture, native, pending
 local begin_ms = xtimer.now_ms()
 local prompt = '第一行\n第二行 🙂'

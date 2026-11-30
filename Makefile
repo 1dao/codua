@@ -1,4 +1,5 @@
 ifeq ($(OS),Windows_NT)
+.DEFAULT_GOAL := xui_dll
 SHELL := cmd.exe
 .SHELLFLAGS := /D /C
 endif
@@ -17,7 +18,12 @@ endif
 gui: xnet
 
 ifeq ($(OS),Windows_NT)
-.PHONY: xui
+.PHONY: xui xui_dll
+xui_dll: xnet
+	$(if $(wildcard xui/Makefile),,$(error Place the xui source checkout in the xui directory first))
+	$(MAKE) -C xui CC=gcc BUILD_MODE=release OBJ_DIR=obj/codua_dll BIN_DIR=bin/codua_dll XNET_ROOT=../core LUA_IMPORT_LIB=../core/bin/xnet_lua.lib lua
+	copy /Y "xui\bin\codua_dll\lua\xui.dll" "tools\xui.dll" >nul
+
 xui:
 	$(if $(wildcard core/3rd/libdeflate/libdeflate.h),,$(error Run git submodule update --init --recursive first))
 	$(if $(wildcard xui/Makefile),,$(error Place the xui source checkout in the xui directory first))
