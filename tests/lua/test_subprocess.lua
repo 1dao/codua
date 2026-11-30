@@ -1,8 +1,8 @@
--- xagent/test_subprocess.lua — exercise the thread-offloaded subprocess pool.
+-- tests/lua/test_subprocess.lua — exercise the thread-offloaded subprocess pool.
 -- Covers output/exit-code handling, the timeout watchdog, argv quoting, and the
 -- two things the pool exists for: concurrency, and a UI lane that a human can
 -- hold open without blocking agent tools.
--- Run: bin/xnet scripts/xagent/test_subprocess.lua
+-- Run: bin/xnet tests/lua/test_subprocess.lua
 --
 -- The main thread wires xrouter.handle as __thread_handle so the workers' RPC
 -- replies route back here.

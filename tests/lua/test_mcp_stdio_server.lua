@@ -1,4 +1,4 @@
--- xagent/test_mcp_stdio_server.lua — a tiny MCP server on stdin/stdout, used by
+-- tests/lua/test_mcp_stdio_server.lua — a tiny MCP server on stdin/stdout, used by
 -- test_mcp_stdio.lua. Run with STDIO=1 so the runtime logs go to stderr and
 -- stdout carries only protocol lines.
 --

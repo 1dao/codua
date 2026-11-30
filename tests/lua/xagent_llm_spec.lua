@@ -1,7 +1,7 @@
 -- Unit specs for the xagent LLM building blocks: the SSE parser, the
 -- incremental HTTP chunked decoder, the head parser, and the Anthropic
 -- SSE -> assistant-message reassembler. All offline / deterministic; the live
--- streaming round-trip lives in scripts/xagent/test_stream.lua (needs an API key).
+-- streaming round-trip lives in tests/lua/test_stream.lua (needs an API key).
 -- Run via: bin/xnet tests/lua/xagent_llm_spec.lua
 
 package.path = 'scripts/?.lua;' .. package.path

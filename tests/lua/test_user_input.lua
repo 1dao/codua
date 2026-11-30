@@ -1,4 +1,4 @@
--- Offline, interactive smoke check: bin/xnet.exe scripts/xagent/test_user_input.lua
+-- Offline, interactive smoke check: bin/xnet.exe tests/lua/test_user_input.lua
 -- Uses the production question form without loading credentials or calling an API.
 package.path = 'scripts/?.lua;tools/?.lua;' .. package.path
 package.cpath = 'tools/?.dll;tools/?.so;' .. package.cpath

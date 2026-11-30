@@ -1,9 +1,9 @@
--- xagent/test_stream.lua — live end-to-end streaming check against a real
+-- tests/lua/test_stream.lua — live end-to-end streaming check against a real
 -- Anthropic- or OpenAI-compatible endpoint. Unlike tests/lua/xagent_llm_spec.lua (offline,
 -- deterministic), this one actually opens a TLS connection and streams tokens.
 --
 -- Run (PowerShell):
---   $env:ANTHROPIC_AUTH_TOKEN="sk-..."; .\bin\xnet.exe scripts\xagent\test_stream.lua
+--   $env:ANTHROPIC_AUTH_TOKEN="sk-..."; .\bin\xnet.exe tests\lua\test_stream.lua
 -- Optional overrides (env or KEY=VALUE argv):
 --   ANTHROPIC_BASE_URL  (default https://api.anthropic.com)
 --   ANTHROPIC_MODEL / MODEL=...        (default below)

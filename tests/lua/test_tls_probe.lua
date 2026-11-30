@@ -1,4 +1,4 @@
--- xagent/test_tls_probe.lua — keyless TLS reachability probe.
+-- tests/lua/test_tls_probe.lua — keyless TLS reachability probe.
 --
 -- Opens a real HTTPS connection to the configured endpoint and POSTs a tiny
 -- request with a bogus key. We don't care about the body: getting ANY HTTP
@@ -6,7 +6,7 @@
 -- path all work, and that only auth remains. A 401/403 is the expected, SUCCESS
 -- outcome here. Times out after ~8s so it never hangs.
 --
--- Run: bin/xnet scripts/xagent/test_tls_probe.lua
+-- Run: bin/xnet tests/lua/test_tls_probe.lua
 --   override URL with URL=https://host/path on argv or ANTHROPIC_BASE_URL env.
 
 package.path = 'scripts/?.lua;' .. package.path

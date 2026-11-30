@@ -1,4 +1,4 @@
--- xagent/test_proxy_loopback.lua — proxy tunnels end-to-end over REAL xnet
+-- tests/lua/test_proxy_loopback.lua — proxy tunnels end-to-end over REAL xnet
 -- sockets, no network and no API key. Three loopback servers:
 --   * an origin that answers every request with a chunked Anthropic SSE stream
 --   * a SOCKS5 proxy (optionally demanding user/pass)
@@ -9,7 +9,7 @@
 -- same xproxy.attach path with tls=true.
 -- Exits 0 on success, 1 on the first failure.
 --
--- Run: bin/xnet scripts/xagent/test_proxy_loopback.lua
+-- Run: bin/xnet tests/lua/test_proxy_loopback.lua
 
 package.path = 'scripts/?.lua;' .. package.path
 local anthropic = require('xagent.llm.anthropic')

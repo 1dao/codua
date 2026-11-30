@@ -1,6 +1,6 @@
 -- Unit specs for the OpenAI Chat Completions codec: history → request
 -- translation, and chunk stream → Anthropic-shaped result. Offline and
--- deterministic; the live round-trip is scripts/xagent/test_stream.lua
+-- deterministic; the live round-trip is tests/lua/test_stream.lua
 -- API_FORMAT=openai (needs a key).
 -- Run via: bin/xnet tests/lua/xagent_openai_spec.lua
 

@@ -1,11 +1,11 @@
--- xagent/test_mcp_stdio.lua — end-to-end MCP over the stdio transport. Spawns
+-- tests/lua/test_mcp_stdio.lua — end-to-end MCP over the stdio transport. Spawns
 -- this runtime's own binary running test_mcp_stdio_server.lua as the server,
 -- then drives the real MCP client (mcp/client.lua) + tool adapter
 -- (mcp/fetch_tools.lua): handshake → tools/list → tools/call, a server-initiated
 -- ping, a JSON-RPC error, a crashing server, close(), and a missing command.
 -- Exits 0 on success, 1 on the first failure. Skips (exit 0) without xproc.
 --
--- Run: bin/xnet scripts/xagent/test_mcp_stdio.lua
+-- Run: bin/xnet tests/lua/test_mcp_stdio.lua
 
 package.path = 'scripts/?.lua;' .. package.path
 
@@ -15,7 +15,7 @@ local stdio       = require('xagent.mcp.transport_stdio')
 
 local IS_WIN = package.config:sub(1, 1) == '\\'
 local EXE = IS_WIN and 'bin/xnet.exe' or 'bin/xnet'
-local SERVER = { type = 'stdio', command = EXE, args = { 'scripts/xagent/test_mcp_stdio_server.lua', 'STDIO=1' } }
+local SERVER = { type = 'stdio', command = EXE, args = { 'tests/lua/test_mcp_stdio_server.lua', 'STDIO=1' } }
 
 local function out(s) io.write(s); io.flush() end
 local fails, finished = 0, false

@@ -1,4 +1,4 @@
--- xagent/test_mcp_loopback.lua — end-to-end MCP over REAL xnet sockets, no
+-- tests/lua/test_mcp_loopback.lua — end-to-end MCP over REAL xnet sockets, no
 -- network and no external server. An in-process loopback HTTP server speaks the
 -- MCP Streamable HTTP protocol (initialize / notifications/initialized /
 -- tools/list / tools/call / resources/list / resources/read); the real MCP
@@ -6,7 +6,7 @@
 -- a full handshake → discover → call → resource read, asserting the results.
 -- Exits 0 on success, 1 on the first mismatch.
 --
--- Run: bin/xnet scripts/xagent/test_mcp_loopback.lua
+-- Run: bin/xnet tests/lua/test_mcp_loopback.lua
 
 package.path = 'scripts/?.lua;' .. package.path
 

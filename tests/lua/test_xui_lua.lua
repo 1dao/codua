@@ -1,4 +1,4 @@
--- Run with bin/xnet.exe scripts/xagent/test_xui_lua.lua.
+-- Run with bin/xnet.exe tests/lua/test_xui_lua.lua.
 package.path = 'scripts/?.lua;' .. package.path
 
 local utils = require('xutils')

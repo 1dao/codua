@@ -1,7 +1,7 @@
 -- Unit specs for the offline-testable MCP plumbing: tool-name mapping, JSON-RPC
 -- framing, config validation/loading, Streamable-HTTP body parsing, the tool
 -- adapter, and the in-memory registry. The network paths (handshake, tools/call
--- over sockets) are exercised end-to-end by scripts/xagent/test_mcp_loopback.lua.
+-- over sockets) are exercised end-to-end by tests/lua/test_mcp_loopback.lua.
 -- Run via: bin/xnet tests/lua/xagent_mcp_spec.lua
 
 package.path = 'scripts/?.lua;' .. package.path

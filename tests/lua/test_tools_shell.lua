@@ -1,9 +1,9 @@
--- xagent/test_tools_shell.lua — end-to-end checks for the tools that shell out
+-- tests/lua/test_tools_shell.lua — end-to-end checks for the tools that shell out
 -- (Bash, Grep). These were previously only covered by live agent runs, which is
 -- why a quoting bug in Grep could sit unnoticed: it built its command by wrapping
 -- each argument in double quotes, and a POSIX shell looks inside those.
 --
--- Run: bin/xnet scripts/xagent/test_tools_shell.lua
+-- Run: bin/xnet tests/lua/test_tools_shell.lua
 -- Requires: ripgrep (rg) on PATH for the Grep cases.
 
 package.path = 'scripts/?.lua;' .. package.path

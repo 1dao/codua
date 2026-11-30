@@ -1,7 +1,7 @@
--- xagent/test_session.lua — multi-turn conversation + persistence demo.
+-- tests/lua/test_session.lua — multi-turn conversation + persistence demo.
 -- Turn 1 plants a codeword; turn 2 asks for it back WITHOUT tools (proving the
 -- agent remembers earlier turns); then the session is saved and reloaded.
--- Run: bin/xnet scripts/xagent/test_session.lua
+-- Run: bin/xnet tests/lua/test_session.lua
 
 package.path = 'scripts/?.lua;' .. package.path
 

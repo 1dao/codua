@@ -22,6 +22,6 @@ make xui
 ```powershell
 $env:XUI_LUA_MODULE_DIR = 'tools'
 .\bin\xnet.exe xui/examples/window.lua
-.\bin\codua_xui.exe --script scripts/xagent/test_xui.lua LOG_FILE=0
-.\bin\xnet.exe scripts/xagent/test_xui_lua.lua LOG_FILE=0
+.\bin\codua_xui.exe --script tests/lua/test_xui.lua LOG_FILE=0
+.\bin\xnet.exe tests/lua/test_xui_lua.lua LOG_FILE=0
 ```

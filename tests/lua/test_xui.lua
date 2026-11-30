@@ -1,4 +1,4 @@
--- Run on Windows with bin/codua_xui.exe --script scripts/xagent/test_xui.lua.
+-- Run on Windows with bin/codua_xui.exe --script tests/lua/test_xui.lua.
 package.path = 'scripts/?.lua;' .. package.path
 
 local utils = require('xutils')

@@ -1,4 +1,4 @@
--- xagent/test_loopback.lua — end-to-end SSE streaming over REAL xnet sockets,
+-- tests/lua/test_loopback.lua — end-to-end SSE streaming over REAL xnet sockets,
 -- no network and no API key. A loopback HTTP server emits a canned chunked
 -- text/event-stream response (split across several send_raw calls to exercise
 -- incremental delivery) — Anthropic Messages or OpenAI Chat Completions,
@@ -6,7 +6,7 @@
 -- against it and asserts both reassemble to the SAME Anthropic-shaped message.
 -- Exits 0 on success, 1 on the first mismatch.
 --
--- Run: bin/xnet scripts/xagent/test_loopback.lua
+-- Run: bin/xnet tests/lua/test_loopback.lua
 
 package.path = 'scripts/?.lua;' .. package.path
 local anthropic = require('xagent.llm.anthropic')
