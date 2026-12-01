@@ -319,15 +319,13 @@ end
 local function init()
     local module_path = fs.is_windows and 'tools/?.dll' or 'xui/bin/lua/?.so'
     package.cpath = module_path .. ';' .. package.cpath
-    local xui = require('xui')
     local frontend = xutils.get_config('XUI_FRONTEND') or ''
-    local use_lua = frontend == 'lua' or (frontend == '' and not xui.open_chat)
     assert(frontend == '' or frontend == 'lua' or frontend == 'native', 'XUI_FRONTEND must be native or lua')
-    if use_lua then
-        assert(xui.open, 'Use bin/xnet.exe scripts/xagent/xui.lua for the Lua UI')
-    else
-        assert(xui.open_chat, 'Use bin/codua_xui.exe for the native UI')
+    local use_lua = frontend == 'lua' or (frontend == '' and not package.preload.xui_native_chat)
+    if not use_lua then
+        assert(package.preload.xui_native_chat, 'Use bin/codua_xui.exe for the native UI')
     end
+    local xui = require(use_lua and 'xui' or 'xui_native_chat')
 
     assert(xnet.init())
     network_started = true

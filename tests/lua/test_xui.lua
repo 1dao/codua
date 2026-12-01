@@ -158,8 +158,9 @@ local function init()
         return spec.finish() == 0
     end
 
-    local native = require('xui')
-    assert(type(package.preload.xui) == 'function' and type(native.open_chat) == 'function' and not native.open,
+    local native = require('xui_native_chat')
+    assert(not package.preload.xui and type(package.preload.xui_native_chat) == 'function' and
+        type(native.open_chat) == 'function' and not native.open,
         'The native test requires the built-in C chat module')
     local open_chat = native.open_chat
     native.open_chat = function(...)

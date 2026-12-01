@@ -11,7 +11,7 @@ make xui
 ```
 
 - 默认 `make` 生成 `tools/xui.dll` 和导出 Lua API 的 `bin/xnet.exe`。`scripts/xagent/xui.lua` 通过 `require('xui')` 加载 DLL，界面的布局、控件和事件由 `scripts/xagent/ui/xui_lua_view.lua` 定义。DLL 和运行时应一起构建。此目标需要 MSVC x64 和 MinGW-w64。
-- `make xui` 将 `xui/examples/` 中的原生 C 聊天界面静态链接到 `bin/codua_xui.exe`，并将布局复制到 `bin/chat.layout.json`。此目标需要 MinGW-w64 和 MSYS2 的 `sh`、`cmp`、`cp`、`rm`、`mv`。
+- `make xui` 将 `xui/examples/` 中的原生 C 聊天界面静态链接到 `bin/codua_xui.exe`，以 `xui_native_chat` 模块提供聊天接口，并将布局复制到 `bin/chat.layout.json`。此目标需要 MinGW-w64 和 MSYS2 的 `sh`、`cmp`、`cp`、`rm`、`mv`。
 
 两个界面共用 `scripts/xagent/xui.lua` 的模型、会话和工具调用。Lua 界面提供历史会话、模型切换、多行输入、流式回复与停止。C 界面另外包含工作区操作、设置和 API 请求记录。
 

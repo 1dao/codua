@@ -8,7 +8,7 @@ static void open_codua_libraries(lua_State *lua)
     luaL_openlibs(lua);
     luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
     lua_pushcfunction(lua, luaopen_xui_native_chat);
-    lua_setfield(lua, -2, "xui");
+    lua_setfield(lua, -2, "xui_native_chat");
     lua_pop(lua, 1);
 }
 
