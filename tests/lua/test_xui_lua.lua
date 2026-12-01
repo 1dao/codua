@@ -6,10 +6,20 @@ package.cpath = 'tools/?.dll;xui/bin/lua/?.so;' .. package.cpath
 local xui = require('xui')
 assert(not package.preload.xui and type(xui.open) == 'function' and not xui.open_chat,
     'The Lua test requires the shared xui window module')
-local app, fixture, native, pending
+local app, fixture, native, pending, transcript, rows, scroll_mode
+local phase, preserved, previous_limit = 'initial'
 local begin_ms = xtimer.now_ms()
 local prompt = '第一行\n第二行 🙂'
+local first = '中途 **中😀**\n\n~~~lua\nlocal answer = "中文"\n~~~\n\n' .. ('初段输出\n'):rep(48)
+local more = ('追加输出\n'):rep(18)
+local complete = first .. more .. ('离线回复\n'):rep(12)
 local dir = 'tmp/xui_lua_' .. utils.hex_encode(assert(xnet.random_bytes(8)))
+
+local function find_row(predicate)
+    for _, row in ipairs(rows or {}) do
+        if predicate(row) then return row end
+    end
+end
 
 return {
     __tick_ms = 16,
@@ -28,10 +38,12 @@ return {
         require('xagent.mcp.bootstrap').bootstrap = function() return {} end
         require('xagent.core.loop').run = function(opts)
             assert(opts.messages[#opts.messages].content == prompt)
-            opts.on_event({type = 'text', text = '中途'})
+            opts.on_event({type = 'text', text = first})
             fixture = coroutine.running()
             coroutine.yield()
-            local response = {role = 'assistant', content = '离线回复'}
+            opts.on_event({type = 'text', text = more})
+            coroutine.yield()
+            local response = {role = 'assistant', content = complete}
             opts.messages[#opts.messages + 1] = response
             opts.on_event({type = 'assistant', message = response})
             return {stop_reason = 'end_turn', usage = {}}
@@ -44,6 +56,19 @@ return {
                     local next_event = pending
                     pending = nil
                     return next_event or native:poll_event()
+                end,
+                find = function(_, id)
+                    local widget = assert(native:find(id))
+                    if id ~= 'transcript' then return widget end
+                    transcript = widget
+                    return {
+                        set_focus_enabled = function(_, enabled) return widget:set_focus_enabled(enabled) end,
+                        set_rich_nodes = function(_, nodes, mode)
+                            local ok, err = widget:set_rich_nodes(nodes, mode)
+                            if ok then rows, scroll_mode = nodes, mode end
+                            return ok, err
+                        end,
+                    }
                 end,
             }, {__index = function(_, key)
                 return function(_, ...) return native[key](native, ...) end
@@ -58,18 +83,33 @@ return {
     __update = function()
         app.__update()
         if not native then return end
-        local content = assert(native:get_edit_text('transcript'))
-        if fixture and content:find('中途', 1, true) then
-            local turn = fixture
-            fixture = nil
-            assert(coroutine.resume(turn))
-            content = assert(native:get_edit_text('transcript'))
-            assert(content:find(prompt, 1, true))
-            assert(content:find('离线回复', 1, true))
+        if phase == 'initial' and fixture and find_row(function(row) return row.kind == 'code' end) then
+            local code = assert(find_row(function(row) return row.kind == 'code' end))
+            assert(code.language == 'lua' and code.label == 'local answer = "中文"')
+            local bold = assert(find_row(function(row) return row.bold ~= nil end))
+            local span = bold.bold[1]
+            assert(bold.label:sub(span[1] + 1, span[2]) == '中😀')
+            assert(find_row(function(row) return row.bubble and row.label == prompt end))
+            local position, limit = transcript:scroll_position()
+            assert(position == limit and limit > 60)
+            assert(transcript:scroll_to(48))
+            preserved, previous_limit = transcript:scroll_position()
+            phase = 'scrolled'
+            assert(coroutine.resume(fixture))
+        elseif phase == 'scrolled' and find_row(function(row) return row.label == '追加输出' end) then
+            local position, limit = transcript:scroll_position()
+            assert(scroll_mode == 'follow' and position == preserved and limit > previous_limit)
+            assert(transcript:scroll_to(limit))
+            previous_limit = limit
+            phase = 'final'
+            assert(coroutine.resume(fixture))
+        elseif phase == 'final' and find_row(function(row) return row.label == '离线回复' end) then
+            local position, limit = transcript:scroll_position()
+            assert(position == limit and limit > previous_limit)
             assert(native:get_edit_text('composer') == '')
             local list = require('xagent.session.session').list(dir)
             assert(#list == 1)
-            assert(require('xagent.session.session').load(list[1].path).transcript[2].content == '离线回复')
+            assert(require('xagent.session.session').load(list[1].path).transcript[2].content == complete)
             print('XUI_LUA_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end

@@ -1,5 +1,6 @@
 local xutils = require('xutils')
 local text = dofile('scripts/core/share/xtext.lua')
+local rich_text = require('xagent.ui.xui_rich_text')
 
 local M = {}
 local View = {}
@@ -17,7 +18,7 @@ local layout = {
         {type = 'tree', id = 'history', left = 16, width = 188, top = 64, bottom = 16, on_select = 'open'},
         {type = 'label', id = 'title', left = 224, right = 210, top = 16, height = 36, text = '新对话', size = 18},
         button('model', '选择模型', {right = 16, top = 16, width = 184, height = 36}),
-        {type = 'slot', id = 'transcript', left = 224, right = 16, top = 64, bottom = 142},
+        {type = 'tree', id = 'transcript', left = 224, right = 16, top = 64, bottom = 142},
         {type = 'slot', id = 'composer', left = 224, right = 16, bottom = 58, height = 72},
         {type = 'label', id = 'status', left = 224, right = 112, bottom = 16, height = 32},
         button('send', '发送', {right = 16, bottom = 16, width = 84, height = 32}),
@@ -44,9 +45,11 @@ end
 function M.open(xui, items, profiles, session_token, self_test)
     local window = assert(xui.open(940, 650, 'Codua · Lua UI'))
     local view = setmetatable({window = window, profiles = profiles, profile = 1,
-        session_token = session_token, token = 'new', self_test = self_test}, View)
+        session_token = session_token, token = 'new', self_test = self_test,
+        transcript_generation = 0, transcript_blocks = setmetatable({}, {__mode = 'k'})}, View)
     assert(window:load_layout(assert(xutils.json_pack(layout))))
-    assert(window:attach_edit('transcript', '', 'read_only'))
+    view.transcript = assert(window:find('transcript'))
+    assert(view.transcript:set_focus_enabled(false))
     assert(window:attach_edit('composer', '', 'multiline'))
     view:refresh_history(items)
     view:show_model()
@@ -62,7 +65,8 @@ function View:step()
         assert(self:receive({title = '离线示例'}, {transcript = {
             {role = 'user', content = '测试'}, {role = 'assistant', content = '本地回复'},
         }}, {kind = 'sent', resolved = 'test', status = '已完成'}))
-        assert(self.window:get_edit_text('transcript'):find('本地回复', 1, true))
+        local scroll, limit = self.transcript:scroll_position()
+        assert(scroll == limit)
         self.passed = true
         self:close()
         return true
@@ -107,26 +111,72 @@ end
 
 local roles = { user = '你', assistant = '助手', tool = '工具', system = '系统' }
 
-local function transcript(current, partial)
-    local lines = {}
-    for _, message in ipairs(current and current.transcript or {}) do
-        lines[#lines + 1] = roles[message.role] or '消息'
-        if type(message.content) == 'string' then
-            lines[#lines + 1] = message.content
-        elseif type(message.content) == 'table' then
-            for _, block in ipairs(message.content) do
-                if type(block) == 'table' then
-                    lines[#lines + 1] = type(block.text) == 'string' and block.text or '[内容]'
-                end
+local function message_text(content)
+    if type(content) == 'string' then return content end
+    local parts = {}
+    if type(content) == 'table' then
+        for _, block in ipairs(content) do
+            if type(block) == 'table' then
+                parts[#parts + 1] = type(block.text) == 'string' and block.text or '[内容]'
             end
         end
-        lines[#lines + 1] = ''
+    end
+    return table.concat(parts, '\n')
+end
+
+local function append_message(rows, key, role, blocks)
+    if role ~= 'user' then rows[#rows + 1] = {id = key .. ':role', label = roles[role] or '消息'} end
+    for index, block in ipairs(blocks) do
+        rows[#rows + 1] = {
+            id = key .. ':' .. index,
+            label = block.label,
+            kind = block.kind,
+            heading = block.heading,
+            language = block.language,
+            bold = block.bold,
+            bubble = role == 'user',
+        }
+    end
+    rows[#rows + 1] = {id = key .. ':space', label = ''}
+end
+
+function View:render_transcript(current, partial)
+    local switching = current ~= self.transcript_owner
+    local messages = current and current.transcript or {}
+    local previous = self.transcript_frame or {}
+    local frame = {}
+    local changed = switching or #messages ~= #previous or partial ~= self.transcript_partial
+    for index, message in ipairs(messages) do
+        local role = message.role
+        local content = message_text(message.content)
+        local cached = self.transcript_blocks[message]
+        if not cached or cached.content ~= content or cached.role ~= role then
+            local styled = role == 'assistant'
+            local cleaned = rich_text.clean(content, styled)
+            cached = {content = content, role = role,
+                rows = styled and rich_text.blocks(cleaned) or {{label = cleaned}}}
+            self.transcript_blocks[message] = cached
+        end
+        frame[index] = cached
+        if cached ~= previous[index] then changed = true end
+    end
+    if not changed then return true end
+
+    local generation = switching and self.transcript_generation + 1 or self.transcript_generation
+    local prefix, rows = generation .. ':', {}
+    for index, message in ipairs(frame) do
+        append_message(rows, prefix .. index, message.role, message.rows)
     end
     if partial and partial ~= '' then
-        lines[#lines + 1] = '助手'
-        lines[#lines + 1] = partial
+        append_message(rows, prefix .. (#messages + 1), 'assistant',
+            rich_text.blocks(rich_text.clean(partial, true)))
     end
-    return (text.valid_utf8(table.concat(lines, '\n')):gsub('%z', ' '):gsub('\r\n', '\n'))
+    local ok, err = self.transcript:set_rich_nodes(rows, switching and 'end' or 'follow')
+    if ok then
+        self.transcript_owner, self.transcript_generation = current, generation
+        self.transcript_frame, self.transcript_partial = frame, partial
+    end
+    return ok, err
 end
 
 function View:receive(item, current, state, items)
@@ -141,12 +191,7 @@ function View:receive(item, current, state, items)
     assert(self.window:set_text('send', streaming and '停止' or '发送'))
     assert(self.window:set_text('title', text.valid_utf8(tostring(item.title or '新对话')):gsub('%z', ' ')))
     assert(self.window:set_text('status', state.status or ''))
-    local content = transcript(current, state.partial)
-    if content ~= self.transcript then
-        assert(self.window:set_edit_text('transcript', content))
-        self.transcript = content
-    end
-    return true
+    return self:render_transcript(current, state.partial)
 end
 
 function View:should_close() return self.window:should_close() end

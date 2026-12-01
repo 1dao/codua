@@ -8,7 +8,7 @@ local xpath = dofile('scripts/core/share/xpath.lua')
 local process = require('xagent.proc.subprocess')
 local session = require('xagent.session.session')
 local config = require('xagent.config')
-local markdown = require('xagent.ui.markdown')
+local rich_text = require('xagent.ui.xui_rich_text')
 local system_prompt = require('xagent.context.system_prompt')
 local xutils = require('xutils')
 
@@ -71,17 +71,13 @@ end
 
 local function markdown_preview(value)
     local lines = {}
-    for _, block in ipairs(markdown.blocks(value)) do
+    for _, block in ipairs(rich_text.blocks(value)) do
         local ranges = {}
-        for _, span in ipairs(block.bold_spans or {}) do
-            if span.last >= span.first then
-                ranges[#ranges + 1] = (span.first - 1) .. ':' .. span.last
-            end
+        for _, span in ipairs(block.bold or {}) do
+            ranges[#ranges + 1] = span[1] .. ':' .. span[2]
         end
-        local kind = block.code and 'code' or block.bold and 'heading' or block.hr and 'rule' or 'paragraph'
-        local language = block.code and (block.code.language:match('^%s*(%S*)') or '') or ''
-        lines[#lines + 1] = table.concat({'M', kind, block.heading_level or 0,
-            escape_preview(language), table.concat(ranges, ','), escape_preview(block.text)}, '\t') .. '\n'
+        lines[#lines + 1] = table.concat({'M', block.kind, block.heading or 0,
+            escape_preview(block.language or ''), table.concat(ranges, ','), escape_preview(block.label)}, '\t') .. '\n'
     end
     return table.concat(lines)
 end
@@ -92,13 +88,8 @@ local function preview_payload(token, item, loaded, state)
     if loaded and type(loaded.cwd) == 'string' and not loaded.cwd:find('[%z\r\n\t]') then
         lines[#lines + 1] = 'W\t' .. loaded.cwd .. '\n'
     end
-    local function clean(value, keep_tabs)
-        local cleaned = text.valid_utf8(value):gsub('\r\n', '\n'):gsub('\r', '\n')
-            :gsub('[%z\1-\8\11-\31\127]', ' ')
-        return keep_tabs and cleaned or (cleaned:gsub('\t', '    '))
-    end
     local function add(value)
-        for line in (clean(value) .. '\n'):gmatch('(.-)\n') do
+        for line in (rich_text.clean(value) .. '\n'):gmatch('(.-)\n') do
             lines[#lines + 1] = 'L\t' .. line .. '\n'
         end
     end
@@ -110,7 +101,7 @@ local function preview_payload(token, item, loaded, state)
             local parts = (bubble or styled) and {} or nil
             if not bubble then add(roles[message.role] or label(message.role, '消息')) end
             local function add_part(value)
-                if parts then parts[#parts + 1] = clean(value, styled) else add(value) end
+                if parts then parts[#parts + 1] = rich_text.clean(value, styled) else add(value) end
             end
             if type(message.content) == 'string' then
                 add_part(message.content)
@@ -145,7 +136,7 @@ local function preview_payload(token, item, loaded, state)
 
     if state.partial and state.partial ~= '' then
         add('助手')
-        lines[#lines + 1] = markdown_preview(clean(state.partial, true))
+        lines[#lines + 1] = markdown_preview(rich_text.clean(state.partial, true))
     end
     lines[#lines + 1] = 'xui-preview-end\n'
     if state.history then
