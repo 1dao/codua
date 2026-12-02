@@ -158,7 +158,7 @@ int codua_layout_preview(int argc, char **argv)
         } else if (strncmp(argv[i], "--theme=", 8) == 0) {
             theme_name = argv[i] + 8;
         } else {
-            fprintf(stderr, "Usage: codua_native_ui [--theme=classic|light|dark] [--self-test]\n");
+            fprintf(stderr, "Usage: codua [--theme=classic|light|dark] [--self-test]\n");
             return 2;
         }
     }

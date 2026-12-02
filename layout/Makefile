@@ -1,5 +1,7 @@
 .DEFAULT_GOAL := all
 
-.PHONY: all
-all:
-	$(MAKE) -C .. native_ui
+.PHONY: all codua
+all: codua
+
+codua:
+	$(MAKE) -C .. codua

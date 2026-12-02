@@ -8,13 +8,14 @@ XUI_SYSTEM_LIBS := -ld3d11 -ldxgi -ld2d1 -ldwrite -luser32 -lshell32 -lgdi32 \
     -lcomctl32 -lole32 -luuid -ldwmapi -ladvapi32 -lwinhttp
 CODUA_RUNNER := ../tools/codua_xui_main.c
 CODUA_RUNTIME_SOURCES := $(XNET_LUA_SRC) $(XNET_DEBUG_SRC) $(XNET_UTIL_SRC) $(XNET_HTTPS_SRC) $(XNET_CRYPTO_SRC) $(RPMALLOC_SRC)
-CODUA_LAYOUT_APP := ../bin/codua_native_ui.exe
+CODUA_LAYOUT_APP := ../bin/codua.exe
+CODUA_LAYOUT_BUILD := $(BIN_DIR)/codua_build.exe
 CODUA_LAYOUT_SOURCES := ../layout/main.c ../layout/theme.c ../xui/xlua/lua_xui.c
 CODUA_WINDOW_LIB := $(XUI_LIB_DIR)/libxui_window.a
 
-.PHONY: codua_xui codua_native_ui
+.PHONY: codua_xui codua
 codua_xui: $(CODUA_XUI) ../bin/chat.layout.json
-codua_native_ui: $(CODUA_LAYOUT_APP) ../bin/codua.layout.json
+codua: $(CODUA_LAYOUT_APP) ../bin/codua.layout.json
 
 $(CODUA_XUI): $(CODUA_RUNNER) xlua/xnet_main.c 3rd/minilua.h $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CONFIG_STAMP) \
     $(XUI_LIBS) $(CODUA_XUI_RESOURCE) ../tools/codua_xui.mk | ../bin
@@ -26,9 +27,9 @@ $(CODUA_XUI): $(CODUA_RUNNER) xlua/xnet_main.c 3rd/minilua.h $(CODUA_RUNTIME_SOU
 $(CODUA_LAYOUT_APP): $(CODUA_RUNNER) xlua/xnet_main.c 3rd/minilua.h $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CONFIG_STAMP) \
     $(CODUA_LAYOUT_SOURCES) ../layout/theme.h ../xui/xlua/lua_xui.h $(CODUA_WINDOW_LIB) $(CODUA_XUI_RESOURCE) ../tools/codua_xui.mk | ../bin
 	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(XNET_CFLAGS) $(XNET_DEFS) -DCODUA_LAYOUT_UI -DXUI_LUA_STATIC \
-	    -I3rd -I../xui -static -o $(BIN_DIR)/codua_native_ui_build.exe $(CODUA_RUNNER) $(CODUA_LAYOUT_SOURCES) \
+	    -I3rd -I../xui -static -o $(CODUA_LAYOUT_BUILD) $(CODUA_RUNNER) $(CODUA_LAYOUT_SOURCES) \
 	    $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CODUA_XUI_RESOURCE) $(CODUA_WINDOW_LIB) $(SYS_LDFLAGS) $(XUI_SYSTEM_LIBS)
-	$(MV) $(BIN_DIR)/codua_native_ui_build.exe $@
+	$(MV) $(CODUA_LAYOUT_BUILD) $@
 
 ../bin/codua.layout.json: ../layout/codua.layout.json | ../bin
 	cp $< $@

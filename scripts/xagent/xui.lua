@@ -315,7 +315,7 @@ local function init()
         'XUI_FRONTEND must be native, lua or layout')
     local use_layout = frontend == 'layout' or (frontend == '' and package.preload.codua_native_view ~= nil)
     local use_lua = use_layout or frontend == 'lua' or (frontend == '' and not package.preload.xui_native_chat)
-    if use_layout then assert(package.preload.codua_native_view, 'Use bin/codua_native_ui.exe for the native layout UI') end
+    if use_layout then assert(package.preload.codua_native_view, 'Use bin/codua.exe for the native layout UI') end
     if not use_lua then
         assert(package.preload.xui_native_chat, 'Use bin/codua_xui.exe for the native UI')
     end

@@ -36,7 +36,7 @@ int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--script") == 0) {
         if (argc < 3) {
-            fputs("Usage: codua_xui --script <main.lua> [KEY=value ...]\n", stderr);
+            fprintf(stderr, "Usage: %s --script <main.lua> [KEY=value ...]\n", argv[0]);
             return 2;
         }
         argv[1] = argv[0];
