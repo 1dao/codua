@@ -7,7 +7,8 @@ local dir = 'tmp/xui_native_layout_' .. utils.hex_encode(assert(xnet.random_byte
 local prompt = '原生界面\n离线测试 🙂'
 local partial, final = '已显示的片段', '完整回复'
 local app, window, turn, send, activity, button, models
-local calls, phase, started = 0, 'starter', xtimer.now_ms()
+local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
+local sidebar_width
 
 return {
     __tick_ms = 16,
@@ -63,12 +64,28 @@ return {
             previous_right = x + width
         end
         assert(window:find('maximize'):get_text() == '□')
-        send = {type = 'click', id = 'start_project', action = 'chat.start_project'}
+        assert(window:set_splitter_position('divider', 265))
+        local _, _, width = window:find('sidebar'):bounds()
+        sidebar_width = width
+        assert(sidebar_width == 265)
+        send = {type = 'click', id = 'show_sidebar', action = 'chat.show_sidebar'}
     end,
     __update = function()
         app.__update()
         local status = assert(activity:get_text())
-        if phase == 'starter' then
+        if phase == 'sidebar_collapsed' then
+            local x, _, width = window:find('conversation'):bounds()
+            assert(x == 0 and width == window:size())
+            assert(not window:find('search'):focus())
+            send = {type = 'click', id = 'show_sidebar', action = 'chat.show_sidebar'}
+            phase = 'sidebar_expanded'
+        elseif phase == 'sidebar_expanded' then
+            local _, _, width = window:find('sidebar'):bounds()
+            assert(width == sidebar_width)
+            assert(window:find('conversation'):bounds() == sidebar_width + 8)
+            send = {type = 'click', id = 'start_project', action = 'chat.start_project'}
+            phase = 'starter'
+        elseif phase == 'starter' then
             assert(window:get_edit_text('editor') == '请介绍当前项目的结构、主要模块和运行方式。')
             local content_x, _, content_width = window:find('conversation_content'):bounds()
             local row_x, _, row_width = window:find('welcome_actions'):bounds()

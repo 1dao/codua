@@ -338,7 +338,14 @@ function View:step()
         local event = self.window:poll_event()
         if not event then break end
         if self.native_layout then event.action = native_actions[event.action] or event.action end
-        if self.history_prompt then
+        if self.native_layout and event.type == 'click' and
+            (event.action == 'chat.show_sidebar' or event.action == 'chat.collapse_sidebar') then
+            local collapsed = event.action == 'chat.collapse_sidebar' or not self.history_collapsed
+            assert(self.window:set_splitter_collapsed('divider', collapsed))
+            self.history_collapsed = collapsed
+            self:layout_welcome()
+            if event.action == 'chat.collapse_sidebar' then assert(self.window:find('show_sidebar'):focus()) end
+        elseif self.history_prompt then
             self:handle_history_prompt(event)
         elseif event.type == 'context_menu' and not self.native_layout then
             self:show_transcript_menu(event)
