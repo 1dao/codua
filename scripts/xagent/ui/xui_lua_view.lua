@@ -51,6 +51,9 @@ function M.open(xui, items, profiles, session_token, self_test)
     view.transcript = assert(window:find('transcript'))
     assert(view.transcript:set_focus_enabled(false))
     assert(window:attach_edit('composer', '', 'multiline'))
+    view.composer = assert(window:find('composer'))
+    assert(window:set_shortcut('enter', {'primary'}, 'send_prompt', 'composer'))
+    view.composer:focus()
     view:refresh_history(items)
     view:show_model()
     return view
@@ -81,8 +84,10 @@ function View:step()
             self:show_model()
         elseif not self.busy and not self.request then
             if event.action == 'new' or event.action == 'open' then
+                self.composer:focus()
                 self.request = {event.node_id or 'new', 'open', self.profile, ''}
-            elseif event.action == 'send' then
+            elseif event.action == 'send' or event.action == 'send_prompt' then
+                if event.action == 'send' then self.composer:focus() end
                 local prompt = assert(self.window:get_edit_text('composer'))
                 if prompt:find('%S') then
                     self.request = {self.token, 'send', self.profile, prompt}

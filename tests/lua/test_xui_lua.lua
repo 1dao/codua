@@ -76,9 +76,10 @@ return {
         end
         app = dofile('scripts/xagent/xui.lua')
         app.__init()
+        assert(native:find('composer'):has_focus())
         assert(native:set_edit_text('composer', prompt))
         assert(native:get_edit_text('composer') == prompt)
-        pending = {type = 'click', action = 'send'}
+        pending = {type = 'shortcut', action = 'send_prompt', id = 'composer'}
     end,
     __update = function()
         app.__update()
