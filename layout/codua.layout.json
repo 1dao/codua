@@ -5,7 +5,11 @@
         {"type": "button", "id": "show_sidebar", "left": 0, "top": 0, "width": 46, "height": 38, "text": "☰", "radius": 6, "on_click": "chat.show_sidebar"},
         {"type": "button", "id": "workspace", "left": 50, "top": 8, "width": 105, "height": 22, "radius": 6, "on_click": "chat.workspace.pick", "text": "工作区"},
         {"type": "label", "id": "readiness", "left": 170, "top": 0, "bottom": 0, "width": 80, "text": "ready", "size": 12},
-        {"type": "button", "id": "main_menu", "right": 144, "top": 0, "width": 46, "height": 38, "text": "⋮", "radius": 6, "on_click": "chat.main_menu"}
+        {"type": "panel", "id": "title_drag", "left": 250, "right": 190, "top": 0, "bottom": 0},
+        {"type": "button", "id": "main_menu", "right": 144, "top": 0, "width": 46, "height": 38, "text": "⋮", "radius": 6, "on_click": "chat.main_menu"},
+        {"type": "button", "id": "minimize", "right": 92, "top": 0, "width": 46, "height": 38, "text": "−", "radius": 6},
+        {"type": "button", "id": "maximize", "right": 46, "top": 0, "width": 46, "height": 38, "text": "□", "radius": 6},
+        {"type": "button", "id": "close", "right": 0, "top": 0, "width": 46, "height": 38, "text": "×", "radius": 6}
       ]
     },
     {"type": "panel", "id": "tabs", "left": 0, "right": 0, "top": 38, "height": 40,

@@ -56,6 +56,13 @@ return {
         assert(models:get_value() == 1)
         assert(window:find('main_menu'):get_text() == '⋮')
         assert(window:find('actions'):get_text() == '⋮')
+        local previous_right = 0
+        for _, id in ipairs({'main_menu', 'minimize', 'maximize', 'close'}) do
+            local x, y, width, height = window:find(id):bounds()
+            assert(x >= previous_right and y == 0 and width == 46 and height == 38)
+            previous_right = x + width
+        end
+        assert(window:find('maximize'):get_text() == '□')
         send = {type = 'click', id = 'start_project', action = 'chat.start_project'}
     end,
     __update = function()

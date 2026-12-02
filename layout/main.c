@@ -55,6 +55,12 @@ static bool load_view(xui_window *window, char *error, size_t capacity)
     };
     const xui_edit_options prompt = {"问点什么，或描述一个任务…   @ 引用文件", XUI_EDIT_SCROLLBAR_AUTO};
     const xui_edit_options query = {.placeholder = "搜索会话或工作区"};
+    const xui_window_title_bar title_bar = {
+        .drag = xui_window_find(window, "title_drag"),
+        .minimize = xui_window_find(window, "minimize"),
+        .maximize = xui_window_find(window, "maximize"),
+        .close = xui_window_find(window, "close"),
+    };
     if (!xui_window_attach_splitter(window, divider, sidebar, conversation, &splitter, sidebar_bounds.width) ||
         !xui_window_attach_edit_with_options(window, editor, "", XUI_EDIT_MULTILINE, &prompt) ||
         !xui_window_attach_edit_with_options(window, search, "", XUI_EDIT_SINGLE_LINE, &query) ||
@@ -63,7 +69,8 @@ static bool load_view(xui_window *window, char *error, size_t capacity)
         !xui_window_set_visible(window, xui_window_find(window, "rename_save"), false) ||
         !xui_window_set_visible(window, xui_window_find(window, "rename_cancel"), false) ||
         !xui_window_set_visible(window, xui_window_find(window, "conversation_header"), false) ||
-        !xui_window_set_visible(window, xui_window_find(window, "transcript_frame"), false)) {
+        !xui_window_set_visible(window, xui_window_find(window, "transcript_frame"), false) ||
+        !xui_window_set_title_bar(window, &title_bar)) {
         snprintf(error, capacity, "Could not initialize the Codua layout controls");
         return false;
     }
@@ -92,6 +99,8 @@ static bool apply_theme(xui_window *window, const codua_theme *theme)
     }
     const xui_button_style title_icon = {theme->title, theme->mode_badge,
         theme->widgets.tree.selected, theme->heading, 14};
+    const xui_button_style close_button = {theme->title, {234, 158, 160, 255},
+        {223, 127, 130, 255}, theme->heading, 14};
     const xui_button_style sidebar_button = {theme->sidebar, theme->mode_badge,
         theme->widgets.tree.selected, theme->heading, 14};
     const xui_button_style attach_button = {theme->field, theme->mode_badge,
@@ -99,6 +108,9 @@ static bool apply_theme(xui_window *window, const codua_theme *theme)
     return xui_window_set_button_style(window, xui_window_find(window, "send"), &send) &&
         xui_window_set_button_style(window, xui_window_find(window, "show_sidebar"), &title_icon) &&
         xui_window_set_button_style(window, xui_window_find(window, "main_menu"), &title_icon) &&
+        xui_window_set_button_style(window, xui_window_find(window, "minimize"), &title_icon) &&
+        xui_window_set_button_style(window, xui_window_find(window, "maximize"), &title_icon) &&
+        xui_window_set_button_style(window, xui_window_find(window, "close"), &close_button) &&
         xui_window_set_button_style(window, xui_window_find(window, "collapse_sidebar"), &sidebar_button) &&
         xui_window_set_button_style(window, xui_window_find(window, "attach"), &attach_button) &&
         xui_window_set_theme(window, &theme->widgets) &&

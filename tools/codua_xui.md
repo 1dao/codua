@@ -26,6 +26,8 @@ make native_ui
 
 从 Codua 根目录运行自定义 Lua UI 和离线自测。
 
+Windows 原生布局在顶部一行显示工具栏和窗口按钮。可拖动工作区状态与更多按钮之间的空白处，双击该区域可最大化或还原。
+
 ```powershell
 $env:XUI_LUA_MODULE_DIR = 'tools'
 .\bin\xnet.exe xui/examples/window.lua
