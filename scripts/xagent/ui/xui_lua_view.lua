@@ -12,44 +12,45 @@ local function button(id, caption, bounds)
     return bounds
 end
 
-local function make_layout(profiles)
+local function profile_names(profiles)
     local names = {}
     for index, profile in ipairs(profiles) do
         names[index] = text.valid_utf8(profile.name or profile.model or '模型'):gsub('[%z\r\n]', ' ')
     end
     if #names == 0 then names[1] = '未配置模型' end
-    return {
-        type = 'panel', id = 'root', left = 0, right = 0, top = 0, bottom = 0,
-        children = {
-            {type = 'panel', id = 'sidebar', children = {
-                button('new', '新对话', {left = 16, right = 8, top = 16, height = 36}),
-                {type = 'tree', id = 'history', left = 16, right = 8, top = 64, bottom = 92, on_select = 'open'},
-                {type = 'panel', id = 'history_actions', left = 16, right = 8, bottom = 16, height = 68, children = {
-                    button('rename', '改名', {left = 0, top = 0, width = 46, height = 30}),
-                    button('pin', '置顶', {left = 52, right = 0, top = 0, height = 30}),
-                    button('delete', '删除会话', {left = 0, right = 0, bottom = 0, height = 30}),
-                }},
-                {type = 'panel', id = 'history_prompt', left = 16, right = 8, top = 64, bottom = 16, children = {
-                    {type = 'label', id = 'history_question', left = 0, right = 0, top = 0, height = 28},
-                    {type = 'slot', id = 'history_edit', left = 0, right = 0, top = 34, height = 30},
-                    button('history_cancel', '取消', {left = 0, top = 76, width = 54, height = 30}),
-                    button('history_confirm', '保存', {right = 0, top = 76, width = 54, height = 30}),
-                }},
-            }},
-            {type = 'panel', id = 'history_divider', color = '#212b3a'},
-            {type = 'panel', id = 'conversation', children = {
-                {type = 'label', id = 'title', left = 4, right = 210, top = 16, height = 36, text = '新对话', size = 18},
-                {type = 'select', id = 'model', right = 16, top = 16, width = 184, height = 36,
-                    items = names, selected = 1},
-                {type = 'tree', id = 'transcript', left = 4, right = 16, top = 64, bottom = 142},
-                {type = 'slot', id = 'composer', left = 4, right = 16, bottom = 58, height = 72},
-                {type = 'label', id = 'status', left = 4, right = 202, bottom = 16, height = 32},
-                button('reference', '引用文件', {right = 108, bottom = 16, width = 84, height = 32}),
-                button('send', '发送', {right = 16, bottom = 16, width = 84, height = 32}),
-            }},
-        },
-    }
+    return names
 end
+
+local layout = {
+    type = 'panel', id = 'root', left = 0, right = 0, top = 0, bottom = 0,
+    children = {
+        {type = 'panel', id = 'sidebar', children = {
+            button('new', '新对话', {left = 16, right = 8, top = 16, height = 36}),
+            {type = 'tree', id = 'history', left = 16, right = 8, top = 64, bottom = 92, on_select = 'open'},
+            {type = 'panel', id = 'history_actions', left = 16, right = 8, bottom = 16, height = 68, children = {
+                button('rename', '改名', {left = 0, top = 0, width = 46, height = 30}),
+                button('pin', '置顶', {left = 52, right = 0, top = 0, height = 30}),
+                button('delete', '删除会话', {left = 0, right = 0, bottom = 0, height = 30}),
+            }},
+            {type = 'panel', id = 'history_prompt', left = 16, right = 8, top = 64, bottom = 16, children = {
+                {type = 'label', id = 'history_question', left = 0, right = 0, top = 0, height = 28},
+                {type = 'slot', id = 'history_edit', left = 0, right = 0, top = 34, height = 30},
+                button('history_cancel', '取消', {left = 0, top = 76, width = 54, height = 30}),
+                button('history_confirm', '保存', {right = 0, top = 76, width = 54, height = 30}),
+            }},
+        }},
+        {type = 'panel', id = 'history_divider', color = '#212b3a'},
+        {type = 'panel', id = 'conversation', children = {
+            {type = 'label', id = 'title', left = 4, right = 210, top = 16, height = 36, text = '新对话', size = 18},
+            {type = 'select', id = 'model', right = 16, top = 16, width = 184, height = 36},
+            {type = 'tree', id = 'transcript', left = 4, right = 16, top = 64, bottom = 142},
+            {type = 'slot', id = 'composer', left = 4, right = 16, bottom = 58, height = 72},
+            {type = 'label', id = 'status', left = 4, right = 202, bottom = 16, height = 32},
+            button('reference', '引用文件', {right = 108, bottom = 16, width = 84, height = 32}),
+            button('send', '发送', {right = 16, bottom = 16, width = 84, height = 32}),
+        }},
+    },
+}
 
 function View:refresh_history(items)
     local rows, recent, lookup = {}, {}, {}
@@ -193,7 +194,7 @@ function M.open(xui, items, profiles, session_token, self_test)
     local view = setmetatable({window = window, profiles = profiles, profile = 1, busy = false,
         session_token = session_token, token = 'new', self_test = self_test, workspace = xutils.cwd(),
         transcript_generation = 0, transcript_blocks = setmetatable({}, {__mode = 'k'})}, View)
-    assert(window:load_layout(assert(xutils.json_pack(make_layout(profiles)))))
+    assert(window:load_layout(assert(xutils.json_pack(layout))))
     assert(window:attach_splitter('history_divider', 'sidebar', 'conversation',
         {position = 212, first_min = 148, second_min = 340}))
     view.transcript = assert(window:find('transcript'))
@@ -201,6 +202,7 @@ function M.open(xui, items, profiles, session_token, self_test)
     assert(window:attach_edit('composer', '', 'multiline'))
     view.composer = assert(window:find('composer'))
     view.model = assert(window:find('model'))
+    assert(view.model:set_items(profile_names(profiles), 1))
     view.reference = assert(window:find('reference'))
     view.history = assert(window:find('history'))
     view.history_actions = assert(window:find('history_actions'))
