@@ -6,7 +6,8 @@ package.cpath = 'tools/?.dll;xui/bin/lua/?.so;' .. package.cpath
 local xui = require('xui')
 assert(not package.preload.xui and type(xui.open) == 'function' and not xui.open_chat,
     'The Lua test requires the shared xui window module')
-local app, fixture, native, pending, transcript, rows, scroll_mode
+local app, fixture, native, transcript, rows, scroll_mode
+local pending = {}
 local phase, preserved, previous_limit = 'initial'
 local begin_ms = xtimer.now_ms()
 local prompt = '第一行\n第二行 🙂'
@@ -33,10 +34,15 @@ return {
             return get_config(name, ...)
         end
         require('xagent.config').load_profiles = function()
-            return {{name = '离线模型', model = 'offline', api_key = 'fixture'}}
+            return {
+                {name = '默认模型', model = 'default-fixture', api_key = 'fixture'},
+                {name = '离线模型 🙂', model = 'offline', api_key = 'fixture'},
+            }
         end
         require('xagent.mcp.bootstrap').bootstrap = function() return {} end
         require('xagent.core.loop').run = function(opts)
+            assert(opts.cfg.model == 'offline')
+            assert(not native:find('model'):is_enabled())
             assert(opts.messages[#opts.messages].content == prompt)
             opts.on_event({type = 'text', text = first})
             fixture = coroutine.running()
@@ -53,9 +59,7 @@ return {
             native = assert(open(...))
             return setmetatable({
                 poll_event = function()
-                    local next_event = pending
-                    pending = nil
-                    return next_event or native:poll_event()
+                    return table.remove(pending, 1) or native:poll_event()
                 end,
                 find = function(_, id)
                     local widget = assert(native:find(id))
@@ -93,7 +97,15 @@ return {
         assert(editor:has_focus())
         assert(native:set_edit_text('composer', prompt))
         assert(native:get_edit_text('composer') == prompt)
-        pending = {type = 'shortcut', action = 'send_prompt', id = 'composer'}
+        local model = assert(native:find('model'))
+        assert(model:is_enabled() and model:get_value() == 1)
+        assert(model:set_value(2) and model:get_value() == 2)
+        pending = {
+            {type = 'change', id = 'model', value = 2},
+            {type = 'shortcut', action = 'send_prompt', id = 'composer'},
+            {type = 'change', id = 'model', value = 1},
+        }
+        assert(model:set_value(1))
     end,
     __update = function()
         app.__update()
@@ -105,6 +117,7 @@ return {
             local span = bold.bold[1]
             assert(bold.label:sub(span[1] + 1, span[2]) == '中😀')
             assert(find_row(function(row) return row.bubble and row.label == prompt end))
+            assert(native:find('model'):get_value() == 2)
             local position, limit = transcript:scroll_position()
             assert(position == limit and limit > 60)
             assert(transcript:scroll_to(48))
@@ -122,6 +135,8 @@ return {
             local position, limit = transcript:scroll_position()
             assert(position == limit and limit > previous_limit)
             assert(native:get_edit_text('composer') == '')
+            local model = assert(native:find('model'))
+            assert(model:is_enabled() and model:get_value() == 2)
             local list = require('xagent.session.session').list(dir)
             assert(#list == 1)
             assert(require('xagent.session.session').load(list[1].path).transcript[2].content == complete)

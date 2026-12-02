@@ -11,24 +11,32 @@ local function button(id, caption, bounds)
     return bounds
 end
 
-local layout = {
-    type = 'panel', id = 'root', left = 0, right = 0, top = 0, bottom = 0,
-    children = {
-        {type = 'panel', id = 'sidebar', children = {
-            button('new', '新对话', {left = 16, right = 8, top = 16, height = 36}),
-            {type = 'tree', id = 'history', left = 16, right = 8, top = 64, bottom = 16, on_select = 'open'},
-        }},
-        {type = 'panel', id = 'history_divider', color = '#212b3a'},
-        {type = 'panel', id = 'conversation', children = {
-            {type = 'label', id = 'title', left = 4, right = 210, top = 16, height = 36, text = '新对话', size = 18},
-            button('model', '选择模型', {right = 16, top = 16, width = 184, height = 36}),
-            {type = 'tree', id = 'transcript', left = 4, right = 16, top = 64, bottom = 142},
-            {type = 'slot', id = 'composer', left = 4, right = 16, bottom = 58, height = 72},
-            {type = 'label', id = 'status', left = 4, right = 112, bottom = 16, height = 32},
-            button('send', '发送', {right = 16, bottom = 16, width = 84, height = 32}),
-        }},
-    },
-}
+local function make_layout(profiles)
+    local names = {}
+    for index, profile in ipairs(profiles) do
+        names[index] = text.valid_utf8(profile.name or profile.model or '模型'):gsub('[%z\r\n]', ' ')
+    end
+    if #names == 0 then names[1] = '未配置模型' end
+    return {
+        type = 'panel', id = 'root', left = 0, right = 0, top = 0, bottom = 0,
+        children = {
+            {type = 'panel', id = 'sidebar', children = {
+                button('new', '新对话', {left = 16, right = 8, top = 16, height = 36}),
+                {type = 'tree', id = 'history', left = 16, right = 8, top = 64, bottom = 16, on_select = 'open'},
+            }},
+            {type = 'panel', id = 'history_divider', color = '#212b3a'},
+            {type = 'panel', id = 'conversation', children = {
+                {type = 'label', id = 'title', left = 4, right = 210, top = 16, height = 36, text = '新对话', size = 18},
+                {type = 'select', id = 'model', right = 16, top = 16, width = 184, height = 36,
+                    items = names, selected = 1},
+                {type = 'tree', id = 'transcript', left = 4, right = 16, top = 64, bottom = 142},
+                {type = 'slot', id = 'composer', left = 4, right = 16, bottom = 58, height = 72},
+                {type = 'label', id = 'status', left = 4, right = 112, bottom = 16, height = 32},
+                button('send', '发送', {right = 16, bottom = 16, width = 84, height = 32}),
+            }},
+        },
+    }
+end
 
 function View:refresh_history(items)
     local rows = {}
@@ -41,28 +49,33 @@ function View:refresh_history(items)
     assert(self.window:set_tree_nodes('history', rows))
 end
 
-function View:show_model()
-    local model = self.profiles[self.profile]
-    local name = model and (model.name or model.model)
-    assert(self.window:set_text('model', text.valid_utf8(name or '未配置模型')))
+function View:set_busy(busy)
+    if self.busy == busy then return end
+    self.busy = busy
+    if busy then
+        -- A selection queued after Send may already be visible in the native control.
+        assert(self.model:set_value(self.profile))
+    end
+    assert(self.model:set_enabled(not busy and #self.profiles > 0))
 end
 
 function M.open(xui, items, profiles, session_token, self_test)
     local window = assert(xui.open(940, 650, 'Codua · Lua UI'))
-    local view = setmetatable({window = window, profiles = profiles, profile = 1,
+    local view = setmetatable({window = window, profiles = profiles, profile = 1, busy = false,
         session_token = session_token, token = 'new', self_test = self_test,
         transcript_generation = 0, transcript_blocks = setmetatable({}, {__mode = 'k'})}, View)
-    assert(window:load_layout(assert(xutils.json_pack(layout))))
+    assert(window:load_layout(assert(xutils.json_pack(make_layout(profiles)))))
     assert(window:attach_splitter('history_divider', 'sidebar', 'conversation',
         {position = 212, first_min = 148, second_min = 340}))
     view.transcript = assert(window:find('transcript'))
     assert(view.transcript:set_focus_enabled(false))
     assert(window:attach_edit('composer', '', 'multiline'))
     view.composer = assert(window:find('composer'))
+    view.model = assert(window:find('model'))
+    if #profiles == 0 then assert(view.model:set_enabled(false)) end
     assert(window:set_shortcut('enter', {'primary'}, 'send_prompt', 'composer'))
     view.composer:focus()
     view:refresh_history(items)
-    view:show_model()
     return view
 end
 
@@ -86,9 +99,8 @@ function View:step()
         if not event then break end
         if event.action == 'send' and self.busy then
             self.cancel = true
-        elseif not self.busy and event.action == 'model' and #self.profiles > 0 then
-            self.profile = self.profile % #self.profiles + 1
-            self:show_model()
+        elseif event.type == 'change' and event.id == 'model' then
+            if not self.busy and self.profiles[event.value] then self.profile = event.value end
         elseif not self.busy and not self.request then
             if event.action == 'new' or event.action == 'open' then
                 self.composer:focus()
@@ -98,7 +110,7 @@ function View:step()
                 local prompt = assert(self.window:get_edit_text('composer'))
                 if prompt:find('%S') then
                     self.request = {self.token, 'send', self.profile, prompt}
-                    self.busy = true
+                    self:set_busy(true)
                 end
             end
         end
@@ -199,7 +211,8 @@ function View:receive(item, current, state, items)
     if (streaming or state.kind == 'sent') and not self.sent then
         assert(self.window:set_edit_text('composer', ''))
     end
-    self.busy, self.sent = streaming, streaming
+    self:set_busy(streaming)
+    self.sent = streaming
     assert(self.window:set_text('send', streaming and '停止' or '发送'))
     assert(self.window:set_text('title', text.valid_utf8(tostring(item.title or '新对话')):gsub('%z', ' ')))
     assert(self.window:set_text('status', state.status or ''))
