@@ -8,6 +8,8 @@ assert(not package.preload.xui and type(xui.open) == 'function' and not xui.open
     'The Lua test requires the shared xui window module')
 local app, fixture, native, transcript, rows, scroll_mode
 local pending = {}
+local selected_text, menu_pick, clipboard
+local menu_calls = 0
 local phase, preserved, previous_limit = 'initial'
 local begin_ms = xtimer.now_ms()
 local prompt = '第一行\n第二行 🙂'
@@ -66,12 +68,23 @@ return {
                 poll_event = function()
                     return table.remove(pending, 1) or native:poll_event()
                 end,
+                popup_menu = function(_, items)
+                    assert(#items == 1 and items[1] == '复制选中文字')
+                    menu_calls = menu_calls + 1
+                    return menu_pick
+                end,
+                set_clipboard = function(_, value)
+                    clipboard = value
+                    return true
+                end,
                 find = function(_, id)
                     local widget = assert(native:find(id))
                     if id ~= 'transcript' then return widget end
                     transcript = widget
                     return {
                         set_focus_enabled = function(_, enabled) return widget:set_focus_enabled(enabled) end,
+                        bounds = function() return widget:bounds() end,
+                        get_selected_text = function() return selected_text end,
                         set_rich_nodes = function(_, nodes, mode)
                             local ok, err = widget:set_rich_nodes(nodes, mode)
                             if ok then rows, scroll_mode = nodes, mode end
@@ -187,6 +200,24 @@ return {
             assert(#require('xagent.session.session').list(dir) == 0)
             assert(native:find('history'):get_selection() == nil)
             assert(not native:find('history_actions'):is_enabled())
+            local x, y = transcript:bounds()
+            pending[#pending + 1] = {type = 'context_menu', x = x + 2, y = y + 2}
+            phase = 'no_selection'
+        elseif phase == 'no_selection' then
+            assert(menu_calls == 0 and clipboard == nil)
+            selected_text = '复制中文 🙂\n第二行'
+            local x, y = transcript:bounds()
+            pending[#pending + 1] = {type = 'context_menu', x = x - 2, y = y + 2}
+            pending[#pending + 1] = {type = 'context_menu', x = x + 2, y = y + 2}
+            phase = 'menu_dismissed'
+        elseif phase == 'menu_dismissed' then
+            assert(menu_calls == 1 and clipboard == nil)
+            local x, y = transcript:bounds()
+            menu_pick = 1
+            pending[#pending + 1] = {type = 'context_menu', x = x + 2, y = y + 2}
+            phase = 'copied'
+        elseif phase == 'copied' then
+            assert(menu_calls == 2 and clipboard == selected_text)
             print('XUI_LUA_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end

@@ -130,6 +130,20 @@ function View:set_busy(busy)
     self:sync_history_selection()
 end
 
+function View:show_transcript_menu(point)
+    local x, y, width, height = self.transcript:bounds()
+    if point.x < x or point.x >= x + width or point.y < y or point.y >= y + height then return end
+    local selected = self.transcript:get_selected_text()
+    if not selected or selected == '' then return end
+    local item, err = self.window:popup_menu({'复制选中文字'}, point.x, point.y)
+    if item == 1 then
+        local copied
+        copied, err = self.window:set_clipboard(selected)
+        if copied then return end
+    end
+    if err and not self:should_close() then assert(self.window:set_text('status', '无法复制选中文字。')) end
+end
+
 function M.open(xui, items, profiles, session_token, self_test)
     local window = assert(xui.open(940, 650, 'Codua · Lua UI'))
     local view = setmetatable({window = window, profiles = profiles, profile = 1, busy = false,
@@ -180,6 +194,8 @@ function View:step()
         if not event then break end
         if self.history_prompt then
             self:handle_history_prompt(event)
+        elseif event.type == 'context_menu' then
+            self:show_transcript_menu(event)
         elseif event.action == 'send' and self.busy then
             self.cancel = true
         elseif event.action == 'open' and self.busy then
