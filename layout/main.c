@@ -99,6 +99,8 @@ static bool apply_theme(xui_window *window, const codua_theme *theme)
     }
     const xui_button_style title_icon = {theme->title, theme->mode_badge,
         theme->widgets.tree.selected, theme->heading, 14};
+    const xui_button_style conversation_icon = {theme->background, theme->mode_badge,
+        theme->widgets.tree.selected, theme->heading, 14};
     const xui_button_style close_button = {theme->title, {234, 158, 160, 255},
         {223, 127, 130, 255}, theme->heading, 14};
     const xui_button_style sidebar_button = {theme->sidebar, theme->mode_badge,
@@ -108,6 +110,7 @@ static bool apply_theme(xui_window *window, const codua_theme *theme)
     return xui_window_set_button_style(window, xui_window_find(window, "send"), &send) &&
         xui_window_set_button_style(window, xui_window_find(window, "show_sidebar"), &title_icon) &&
         xui_window_set_button_style(window, xui_window_find(window, "main_menu"), &title_icon) &&
+        xui_window_set_button_style(window, xui_window_find(window, "actions"), &conversation_icon) &&
         xui_window_set_button_style(window, xui_window_find(window, "minimize"), &title_icon) &&
         xui_window_set_button_style(window, xui_window_find(window, "maximize"), &title_icon) &&
         xui_window_set_button_style(window, xui_window_find(window, "close"), &close_button) &&
