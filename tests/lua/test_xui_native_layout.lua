@@ -1,0 +1,113 @@
+package.path = 'scripts/?.lua;' .. package.path
+
+local utils = require('xutils')
+local native_view = require('codua_native_view')
+local sessions = require('xagent.session.session')
+local dir = 'tmp/xui_native_layout_' .. utils.hex_encode(assert(xnet.random_bytes(8)))
+local prompt = '原生界面\n离线测试 🙂'
+local partial, final = '已显示的片段', '完整回复'
+local app, window, turn, send, activity, button, models
+local calls, phase, started = 0, 'starter', xtimer.now_ms()
+
+return {
+    __tick_ms = 16,
+    __thread_handle = dofile('scripts/core/share/xrouter.lua').handle,
+    __init = function()
+        local get_config = utils.get_config
+        utils.get_config = function(name, ...)
+            if name == 'XUI_FRONTEND' then return 'layout' end
+            if name == 'XUI_HISTORY_DIR' then return dir end
+            if name == 'XUI_SELF_TEST' then return '' end
+            return get_config(name, ...)
+        end
+        require('xagent.config').load_profiles = function()
+            return {{name = '离线模型', model = 'offline', api_key = 'fixture'}}
+        end
+        require('xagent.mcp.bootstrap').bootstrap = function() return {} end
+        require('xagent.core.loop').run = function(opts)
+            assert(opts.cfg.model == 'offline' and opts.messages[#opts.messages].content == prompt)
+            calls = calls + 1
+            opts.on_event({type = 'text', text = partial})
+            turn = coroutine.running()
+            coroutine.yield()
+            local response = {role = 'assistant', content = final}
+            opts.messages[#opts.messages + 1] = response
+            opts.on_event({type = 'assistant', message = response})
+            return {stop_reason = 'end_turn', usage = {}}
+        end
+        local open = native_view.open
+        native_view.open = function(theme)
+            window = assert(open(theme))
+            return setmetatable({
+                poll_event = function()
+                    local event = send
+                    send = nil
+                    return event or window:poll_event()
+                end,
+            }, {__index = function(_, key)
+                return function(_, ...) return window[key](window, ...) end
+            end})
+        end
+        app = dofile('scripts/xagent/xui.lua')
+        app.__init()
+        models = assert(window:find('models'))
+        activity = assert(window:find('activity'))
+        button = assert(window:find('send'))
+        assert(models:get_value() == 1)
+        assert(window:find('main_menu'):get_text() == '⋮')
+        assert(window:find('actions'):get_text() == '⋮')
+        send = {type = 'click', id = 'start_project', action = 'chat.start_project'}
+    end,
+    __update = function()
+        app.__update()
+        local status = assert(activity:get_text())
+        if phase == 'starter' then
+            assert(window:get_edit_text('editor') == '请介绍当前项目的结构、主要模块和运行方式。')
+            local content_x, _, content_width = window:find('conversation_content'):bounds()
+            local row_x, _, row_width = window:find('welcome_actions'):bounds()
+            assert(math.abs(row_x + row_width / 2 - content_x - content_width / 2) < 1)
+            assert(window:set_edit_text('editor', prompt))
+            send = {type = 'click', id = 'send', action = 'chat.send'}
+            phase = 'stream'
+        elseif phase == 'stream' and status == '正在生成…' then
+            assert(button:get_text() == '停止' and window:get_edit_text('editor') == '')
+            assert(not models:is_enabled())
+            send = {type = 'click', id = 'send', action = 'chat.send'}
+            phase = 'stopping'
+        elseif phase == 'stopping' and status:find('正在停止', 1, true) then
+            assert(coroutine.resume(turn))
+            assert(activity:get_text() == '已停止。' and button:get_text() == '↑')
+            local item = assert(sessions.list(dir)[1])
+            local saved = assert(sessions.load(item.path))
+            assert(saved.transcript[#saved.transcript].content == partial)
+            assert(window:set_edit_text('editor', prompt))
+            send = {type = 'shortcut', action = 'send_prompt'}
+            phase = 'complete'
+        elseif phase == 'complete' and status == '正在生成…' then
+            assert(coroutine.resume(turn))
+            assert(calls == 2 and activity:get_text() == '回复完成。')
+            assert(models:is_enabled())
+            local items = sessions.list(dir)
+            assert(#items == 1)
+            local saved = assert(sessions.load(items[1].path))
+            assert(saved.transcript[#saved.transcript].content == final)
+            assert(window:find('history'):get_selection())
+            send = {type = 'change', id = 'search', text = 'no-match-for-fixture'}
+            phase = 'filtered'
+        elseif phase == 'filtered' then
+            assert(window:find('history'):get_selection() == nil)
+            send = {type = 'change', id = 'search', text = ''}
+            phase = 'unfiltered'
+        elseif phase == 'unfiltered' then
+            assert(window:find('history'):get_selection())
+            print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
+            xthread.stop(0)
+        end
+        assert(xtimer.now_ms() - started < 10000, 'Native layout chat timed out')
+    end,
+    __uninit = function()
+        if app then app.__uninit() end
+        for _, item in ipairs(sessions.list(dir)) do os.remove(item.path) end
+        os.remove(dir)
+    end,
+}

@@ -1,4 +1,4 @@
--- Both xui frontends use the same Codua lifecycle and session state.
+-- The xui frontends use the same Codua lifecycle and session state.
 package.path = 'scripts/?.lua;' .. package.path
 
 local router = dofile('scripts/core/share/xrouter.lua')
@@ -311,12 +311,15 @@ local function init()
     local module_path = fs.is_windows and 'tools/?.dll' or 'xui/bin/lua/?.so'
     package.cpath = module_path .. ';' .. package.cpath
     local frontend = xutils.get_config('XUI_FRONTEND') or ''
-    assert(frontend == '' or frontend == 'lua' or frontend == 'native', 'XUI_FRONTEND must be native or lua')
-    local use_lua = frontend == 'lua' or (frontend == '' and not package.preload.xui_native_chat)
+    assert(frontend == '' or frontend == 'lua' or frontend == 'native' or frontend == 'layout',
+        'XUI_FRONTEND must be native, lua or layout')
+    local use_layout = frontend == 'layout' or (frontend == '' and package.preload.codua_native_view ~= nil)
+    local use_lua = use_layout or frontend == 'lua' or (frontend == '' and not package.preload.xui_native_chat)
+    if use_layout then assert(package.preload.codua_native_view, 'Use bin/codua_native_ui.exe for the native layout UI') end
     if not use_lua then
         assert(package.preload.xui_native_chat, 'Use bin/codua_xui.exe for the native UI')
     end
-    local xui = require(use_lua and 'xui' or 'xui_native_chat')
+    local xui = require(use_layout and 'codua_native_view' or use_lua and 'xui' or 'xui_native_chat')
 
     assert(xnet.init())
     network_started = true
@@ -335,7 +338,9 @@ local function init()
     if window.test then window.test_deadline = xtimer.now_ms() + 20000 end
 
     if use_lua then
-        local view = require('xagent.ui.xui_lua_view').open(xui, items, profiles, session_token, window.test)
+        local theme = use_layout and xutils.get_config('XUI_THEME')
+        local view = require('xagent.ui.xui_lua_view').open(xui, items, profiles, session_token, window.test,
+            use_layout and (theme and theme ~= '' and theme or 'classic') or nil)
         window.ui = view
         window.reply = function(_, item, current, state)
             return view:receive(item, current, state, state.history and session.list(dir))

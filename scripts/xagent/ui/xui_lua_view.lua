@@ -6,6 +6,17 @@ local rich_text = require('xagent.ui.xui_rich_text')
 local M = {}
 local View = {}
 View.__index = View
+local lua_ids = {composer = 'composer', model = 'model', title = 'title', status = 'status', reference = 'reference'}
+local native_ids = {composer = 'editor', model = 'models', title = 'heading', status = 'activity', reference = 'attach'}
+local native_actions = {
+    ['chat.chat_tab'] = 'new', ['chat.history.open'] = 'open',
+    ['chat.attach'] = 'reference', ['chat.send'] = 'send',
+}
+local starters = {
+    {id = 'start_project', prompt = '请介绍当前项目的结构、主要模块和运行方式。'},
+    {id = 'start_feature', prompt = '我想实现一个新功能。请先查看现有实现，再和我一起明确需求。'},
+    {id = 'start_debug', prompt = '请根据下面的现象和日志，帮我定位问题：'},
+}
 
 local function button(id, caption, bounds)
     bounds.type, bounds.id, bounds.text, bounds.on_click = 'button', id, caption, id
@@ -53,27 +64,55 @@ local layout = {
 }
 
 function View:refresh_history(items)
+    self.history_source = items
     local rows, recent, lookup = {}, {}, {}
+    local groups, by_path, visible = {}, {}, {}
+    local query = self.history_query or ''
     for _, item in ipairs(items) do
         if type(item.id) == 'string' or type(item.id) == 'number' then
             local token = self.session_token(item.id)
             if not lookup[token] then
                 lookup[token] = item
                 local title = text.valid_utf8(tostring(item.title or '未命名会话')):gsub('[%z\r\n]', ' ')
-                local group = item.pinned and rows or recent
-                group[#group + 1] = {id = token, label = item.pinned and '★ ' .. title or title}
+                local row = {id = token, label = item.pinned and '★ ' .. title or title}
+                if self.native_layout then
+                    local directory = tostring(item.cwd or ''):gsub('\\', '/'):gsub('/+$', '')
+                    local key = pathutil.is_windows and directory:lower() or directory
+                    if title:lower():find(query, 1, true) or key:lower():find(query, 1, true) then
+                        local group = by_path[key]
+                        if not group then
+                            group = {id = 'workspace:' .. self.session_token(key),
+                                title = text.valid_utf8(pathutil.basename(directory)), pinned = {}, recent = {}}
+                            groups[#groups + 1], by_path[key] = group, group
+                        end
+                        row.depth = 1
+                        local bucket = item.pinned and group.pinned or group.recent
+                        bucket[#bucket + 1] = row
+                        visible[token] = true
+                    end
+                else
+                    local bucket = item.pinned and rows or recent
+                    bucket[#bucket + 1] = row
+                end
             end
         end
     end
     table.move(recent, 1, #recent, #rows + 1, rows)
+    for _, group in ipairs(groups) do
+        rows[#rows + 1] = {id = group.id, label = group.title ~= '' and group.title or '工作区', expanded = true}
+        table.move(group.pinned, 1, #group.pinned, #rows + 1, rows)
+        table.move(group.recent, 1, #group.recent, #rows + 1, rows)
+    end
     self.history_items = lookup
+    self.history_visible = visible
     assert(self.history:refresh_nodes(rows))
 end
 
 function View:sync_history_selection()
     local item = self.history_items[self.token]
-    local selected = item and self.token or nil
+    local selected = item and (not self.native_layout or self.history_visible[self.token]) and self.token or nil
     if self.history:get_selection() ~= selected then assert(self.history:set_selection(selected)) end
+    if not self.history_actions then return end
     local enabled = item ~= nil and not self.busy
     if self.history_actions:is_enabled() ~= enabled then assert(self.history_actions:set_enabled(enabled)) end
     assert(self.window:set_text('pin', item and item.pinned and '取消置顶' or '置顶'))
@@ -153,7 +192,7 @@ function View:choose_reference()
     if not composer:focus() then return end
     local first, last = composer:get_edit_selection()
     if first == nil then
-        assert(self.window:set_text('status', '无法读取输入位置。'))
+        assert(self.window:set_text(self.ids.status, '无法读取输入位置。'))
         return
     end
     local draft = assert(composer:get_text())
@@ -162,17 +201,17 @@ function View:choose_reference()
     composer:focus()
     local restored = composer:get_text() == draft and composer:set_edit_selection(first, last)
     if not path then
-        if err then assert(self.window:set_text('status', '无法打开文件选择窗口。')) end
+        if err then assert(self.window:set_text(self.ids.status, '无法打开文件选择窗口。')) end
         return
     end
     path = reference_path(path, self.workspace)
     if path == '' or path:find('[%z\r\n"]') then
-        assert(self.window:set_text('status', '文件路径含有引号或换行，无法引用。'))
+        assert(self.window:set_text(self.ids.status, '文件路径含有引号或换行，无法引用。'))
         return
     end
     local separator = first > 0 and not draft:sub(first, first):match('%s') and ' ' or ''
     local inserted = restored and composer:replace_selection(separator .. '@"' .. path .. '" ')
-    if not inserted then assert(self.window:set_text('status', '无法在输入框插入文件引用。')) end
+    if not inserted then assert(self.window:set_text(self.ids.status, '无法在输入框插入文件引用。')) end
 end
 
 function View:show_transcript_menu(point)
@@ -189,33 +228,91 @@ function View:show_transcript_menu(point)
     if err and not self:should_close() then assert(self.window:set_text('status', '无法复制选中文字。')) end
 end
 
-function M.open(xui, items, profiles, session_token, self_test)
-    local window = assert(xui.open(940, 650, 'Codua · Lua UI'))
+function View:layout_welcome()
+    local _, content_y, width = self.content:bounds()
+    local _, composer_y = self.composer_panel:bounds()
+    local space = composer_y - content_y
+    if self.welcome_width == width and self.welcome_space == space and self.welcome_empty == self.empty then return end
+    self.welcome_width, self.welcome_space, self.welcome_empty = width, space, self.empty
+    local top = math.max(12, space * 0.32 - 32)
+    local visible = self.empty and top + 70 <= space
+    assert(self.welcome:set_bounds(0, top, width, 140))
+    assert(self.welcome:set_visible(visible))
+    local show_actions = visible and width >= 260 and top + 137 <= space
+    assert(self.welcome_actions:set_visible(show_actions))
+    if not show_actions then return end
+    local row_width = math.min(width, 452)
+    local button_width = (row_width - 20) / 3
+    assert(self.welcome_actions:set_bounds((width - row_width) / 2, 99, row_width, 38))
+    for i, entry in ipairs(self.starters) do
+        assert(entry.widget:set_bounds((i - 1) * (button_width + 10), 0, button_width, 38))
+    end
+end
+
+function View:insert_starter(action)
+    for _, entry in ipairs(self.starters) do
+        if entry.action == action then
+            local editor = self.composer
+            local draft = assert(editor:get_text())
+            if editor:focus() then
+                assert(editor:set_edit_selection(#draft))
+                assert(editor:replace_selection((draft == '' and '' or '\n\n') .. entry.prompt))
+            end
+            return
+        end
+    end
+end
+
+function M.open(xui, items, profiles, session_token, self_test, native_theme)
+    local window
+    if native_theme then window = assert(xui.open(native_theme))
+    else window = assert(xui.open(940, 650, 'Codua · Lua UI')) end
+    local ids = native_theme and native_ids or lua_ids
     local view = setmetatable({window = window, profiles = profiles, profile = 1, busy = false,
         session_token = session_token, token = 'new', self_test = self_test, workspace = xutils.cwd(),
+        native_layout = native_theme ~= nil, ids = ids,
         transcript_generation = 0, transcript_blocks = setmetatable({}, {__mode = 'k'})}, View)
-    assert(window:load_layout(assert(xutils.json_pack(layout))))
-    assert(window:attach_splitter('history_divider', 'sidebar', 'conversation',
-        {position = 212, first_min = 148, second_min = 340}))
+    if not native_theme then
+        assert(window:load_layout(assert(xutils.json_pack(layout))))
+        assert(window:attach_splitter('history_divider', 'sidebar', 'conversation',
+            {position = 212, first_min = 148, second_min = 340}))
+        assert(window:attach_edit(ids.composer, '', 'multiline'))
+        view.history_actions = assert(window:find('history_actions'))
+        view.history_form = assert(window:find('history_prompt'))
+        view.history_cancel = assert(window:find('history_cancel'))
+        view.new_button = assert(window:find('new'))
+        view.conversation = assert(window:find('conversation'))
+        view.history_edit = assert(window:find('history_edit'))
+        assert(view.history_edit:attach_edit(''))
+        assert(view.history_form:set_visible(false))
+    end
     view.transcript = assert(window:find('transcript'))
-    assert(view.transcript:set_focus_enabled(false))
-    assert(window:attach_edit('composer', '', 'multiline'))
-    view.composer = assert(window:find('composer'))
-    view.model = assert(window:find('model'))
+    if native_theme then
+        assert(view.transcript:set_tree_copy_enabled(true))
+        view.transcript_panel = assert(window:find('transcript_frame'))
+        view.welcome = assert(window:find('welcome'))
+        view.welcome_actions = assert(window:find('welcome_actions'))
+        view.content = assert(window:find('conversation_content'))
+        view.composer_panel = assert(window:find('composer'))
+        view.header = assert(window:find('conversation_header'))
+        view.empty = true
+        view.starters = {}
+        for i, entry in ipairs(starters) do
+            view.starters[i] = {action = 'chat.' .. entry.id, prompt = entry.prompt, widget = assert(window:find(entry.id))}
+        end
+        assert(window:set_text('workspace', text.valid_utf8(pathutil.basename(view.workspace) or '工作区')))
+    else
+        assert(view.transcript:set_focus_enabled(false))
+    end
+    view.composer = assert(window:find(ids.composer))
+    view.model = assert(window:find(ids.model))
     assert(view.model:set_items(profile_names(profiles), 1))
-    view.reference = assert(window:find('reference'))
+    view.reference = assert(window:find(ids.reference))
     view.history = assert(window:find('history'))
-    view.history_actions = assert(window:find('history_actions'))
-    view.history_form = assert(window:find('history_prompt'))
-    view.history_cancel = assert(window:find('history_cancel'))
-    view.new_button = assert(window:find('new'))
-    view.conversation = assert(window:find('conversation'))
-    view.history_edit = assert(window:find('history_edit'))
-    assert(view.history_edit:attach_edit(''))
-    assert(view.history_form:set_visible(false))
     if #profiles == 0 then assert(view.model:set_enabled(false)) end
-    assert(window:set_shortcut('enter', {'primary'}, 'send_prompt', 'composer'))
-    view.composer:focus()
+    assert(window:set_shortcut('enter', {'primary'}, 'send_prompt', ids.composer))
+    if native_theme then view:layout_welcome()
+    else view.composer:focus() end
     view:refresh_history(items)
     view:sync_history_selection()
     return view
@@ -224,9 +321,10 @@ end
 function View:step()
     assert(self.window:step())
     if self.window:should_close() then return true end
+    if self.native_layout then self:layout_welcome() end
     if self.self_test then
-        assert(self.window:set_edit_text('composer', '中文示例 🙂'))
-        assert(self.window:get_edit_text('composer') == '中文示例 🙂')
+        assert(self.composer:set_text('中文示例 🙂'))
+        assert(self.composer:get_text() == '中文示例 🙂')
         assert(self:receive({title = '离线示例'}, {transcript = {
             {role = 'user', content = '测试'}, {role = 'assistant', content = '本地回复'},
         }}, {kind = 'sent', resolved = 'test', status = '已完成'}))
@@ -239,20 +337,27 @@ function View:step()
     while true do
         local event = self.window:poll_event()
         if not event then break end
+        if self.native_layout then event.action = native_actions[event.action] or event.action end
         if self.history_prompt then
             self:handle_history_prompt(event)
-        elseif event.type == 'context_menu' then
+        elseif event.type == 'context_menu' and not self.native_layout then
             self:show_transcript_menu(event)
         elseif event.action == 'send' and self.busy then
             self.cancel = true
         elseif event.action == 'open' and self.busy then
             self:sync_history_selection()
-        elseif event.type == 'change' and event.id == 'model' then
+        elseif self.native_layout and event.type == 'change' and event.id == 'search' then
+            self.history_query = (event.text or ''):lower()
+            self:refresh_history(self.history_source)
+            self:sync_history_selection()
+        elseif event.type == 'change' and event.id == self.ids.model then
             if not self.busy and self.profiles[event.value] then self.profile = event.value end
         elseif not self.busy and not self.request then
             if event.action == 'new' or event.action == 'open' then
-                self.composer:focus()
-                self.request = {event.node_id or 'new', 'open', self.profile, ''}
+                if event.action == 'new' or not self.native_layout or self.history_items[event.node_id] then
+                    self.composer:focus()
+                    self.request = {event.node_id or 'new', 'open', self.profile, ''}
+                end
             elseif self.history_items[self.token] and (event.action == 'rename' or event.action == 'delete') then
                 self:show_history_prompt(event.action)
             elseif self.history_items[self.token] and event.action == 'pin' then
@@ -261,11 +366,13 @@ function View:step()
                 self:choose_reference()
             elseif event.action == 'send' or event.action == 'send_prompt' then
                 if event.action == 'send' then self.composer:focus() end
-                local prompt = assert(self.window:get_edit_text('composer'))
+                local prompt = assert(self.composer:get_text())
                 if prompt:find('%S') then
                     self.request = {self.token, 'send', self.profile, prompt}
                     self:set_busy(true)
                 end
+            elseif self.native_layout and event.type == 'click' then
+                self:insert_starter(event.action)
             end
         end
     end
@@ -367,13 +474,21 @@ function View:receive(item, current, state, items)
     if items or self.token ~= previous_token then self:sync_history_selection() end
     local streaming = state.kind == 'stream'
     if (streaming or state.kind == 'sent') and not self.sent then
-        assert(self.window:set_edit_text('composer', ''))
+        assert(self.composer:set_text(''))
     end
     self:set_busy(streaming)
     self.sent = streaming
-    assert(self.window:set_text('send', streaming and '停止' or '发送'))
-    assert(self.window:set_text('title', text.valid_utf8(tostring(item.title or '新对话')):gsub('%z', ' ')))
-    assert(self.window:set_text('status', state.status or ''))
+    local ready = self.native_layout and '↑' or '发送'
+    assert(self.window:set_text('send', streaming and '停止' or ready))
+    assert(self.window:set_text(self.ids.title, text.valid_utf8(tostring(item.title or '新对话')):gsub('%z', ' ')))
+    assert(self.window:set_text(self.ids.status, state.status or ''))
+    if self.native_layout then
+        local has_transcript = current and #current.transcript > 0 or false
+        self.empty = not has_transcript
+        self:layout_welcome()
+        assert(self.transcript_panel:set_visible(has_transcript))
+        assert(self.header:set_visible(has_transcript or (state.status or '') ~= ''))
+    end
     return self:render_transcript(current, state.partial)
 end
 

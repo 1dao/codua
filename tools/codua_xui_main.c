@@ -1,14 +1,24 @@
 #include "xpoll.h"
 #include "3rd/minilua.h"
 
+#ifdef CODUA_LAYOUT_UI
+int luaopen_codua_native_view(lua_State *lua);
+int codua_layout_preview(int argc, char **argv);
+#else
 int luaopen_xui_native_chat(lua_State *lua);
+#endif
 
 static void open_codua_libraries(lua_State *lua)
 {
     luaL_openlibs(lua);
     luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+#ifdef CODUA_LAYOUT_UI
+    lua_pushcfunction(lua, luaopen_codua_native_view);
+    lua_setfield(lua, -2, "codua_native_view");
+#else
     lua_pushcfunction(lua, luaopen_xui_native_chat);
     lua_setfield(lua, -2, "xui_native_chat");
+#endif
     lua_pop(lua, 1);
 }
 
@@ -38,13 +48,35 @@ int main(int argc, char **argv)
         return 2;
     }
 
+#ifdef CODUA_LAYOUT_UI
+    char theme[24] = {0};
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--self-test") == 0) return codua_layout_preview(argc, argv);
+        if (strncmp(argv[i], "--theme=", 8) == 0) {
+            const char *name = argv[i] + 8;
+            if (strcmp(name, "classic") && strcmp(name, "light") && strcmp(name, "dark")) {
+                fputs("Unknown Codua theme (expected classic, light or dark)\n", stderr);
+                return 2;
+            }
+            snprintf(theme, sizeof(theme), "XUI_THEME=%s", name);
+        }
+    }
+#endif
     char entry[] = "scripts/xagent/xui.lua";
     char **args = calloc((size_t)argc + 2, sizeof(*args));
     if (!args) return 1;
     int count = 0;
     args[count++] = argv[0];
     args[count++] = entry;
-    for (int i = 1; i < argc; ++i) args[count++] = argv[i];
+    for (int i = 1; i < argc; ++i) {
+#ifdef CODUA_LAYOUT_UI
+        if (strncmp(argv[i], "--theme=", 8) == 0) continue;
+#endif
+        args[count++] = argv[i];
+    }
+#ifdef CODUA_LAYOUT_UI
+    if (*theme) args[count++] = theme;
+#endif
     const int result = run_xnet(count, args);
     free(args);
     return result;

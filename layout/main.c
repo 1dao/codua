@@ -1,55 +1,129 @@
 #include "theme.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
+#include <windows.h>
+#include "3rd/minilua.h"
+#include "xlua/lua_xui.h"
 
-static const char layout[] =
-    "{\"type\":\"panel\",\"id\":\"root\",\"left\":0,\"top\":0,\"right\":0,\"bottom\":0,\"children\":["
-    "{\"type\":\"panel\",\"id\":\"sidebar\",\"children\":["
-        "{\"type\":\"label\",\"id\":\"history_title\",\"left\":16,\"top\":16,\"right\":12,\"height\":30,\"text\":\"会话\"},"
-        "{\"type\":\"tree\",\"id\":\"history\",\"left\":16,\"top\":58,\"right\":12,\"bottom\":16,\"radius\":7}]},"
-    "{\"type\":\"panel\",\"id\":\"divider\"},"
-    "{\"type\":\"panel\",\"id\":\"conversation\",\"children\":["
-        "{\"type\":\"label\",\"id\":\"title\",\"left\":16,\"top\":16,\"right\":16,\"height\":30,\"text\":\"新对话\"},"
-        "{\"type\":\"tree\",\"id\":\"transcript\",\"left\":16,\"top\":58,\"right\":16,\"bottom\":106},"
-        "{\"type\":\"panel\",\"id\":\"composer_frame\",\"left\":16,\"right\":16,\"bottom\":16,\"height\":74,\"radius\":17,\"children\":["
-            "{\"type\":\"panel\",\"id\":\"composer_fill\",\"left\":1,\"right\":1,\"top\":1,\"bottom\":1,\"radius\":16,\"children\":["
-                "{\"type\":\"slot\",\"id\":\"composer\",\"left\":8,\"right\":8,\"top\":8,\"bottom\":8}]}]}]}]}";
+static bool load_layout_file(xui_window *window, char *error, size_t capacity)
+{
+    static const wchar_t filename[] = L"codua.layout.json";
+    wchar_t path[32768];
+    const DWORD path_length = GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
+    wchar_t *name = path_length && path_length < ARRAYSIZE(path) ? wcsrchr(path, L'\\') : NULL;
+    if (!name || (size_t)(name + 1 - path) + ARRAYSIZE(filename) > ARRAYSIZE(path)) {
+        snprintf(error, capacity, "Could not locate codua.layout.json beside the executable");
+        return false;
+    }
+    memcpy(name + 1, filename, sizeof(filename));
+    FILE *file = _wfopen(path, L"rb");
+    if (!file) {
+        snprintf(error, capacity, "Could not open codua.layout.json beside the executable");
+        return false;
+    }
+
+    char *json = malloc(XUI_LAYOUT_MAX_BYTES + 1);
+    const size_t length = json ? fread(json, 1, XUI_LAYOUT_MAX_BYTES + 1, file) : 0;
+    const bool readable = json && !ferror(file) && length <= XUI_LAYOUT_MAX_BYTES;
+    fclose(file);
+    if (!readable) snprintf(error, capacity, "Could not read codua.layout.json within the 1 MiB layout limit");
+    const bool loaded = readable && xui_window_load_layout(window, json, length, error, capacity);
+    free(json);
+    return loaded;
+}
 
 static bool load_view(xui_window *window, char *error, size_t capacity)
 {
-    const xui_window_splitter splitter = {
-        .axis = XUI_SPLIT_X, .size = 8, .first_min = 148, .second_min = 340,
-    };
-    if (!xui_window_load_layout(window, layout, sizeof(layout) - 1, error, capacity)) return false;
+    if (!load_layout_file(window, error, capacity)) return false;
 
-    const xui_widget_id composer = xui_window_find_slot(window, "composer");
-    return xui_window_attach_splitter(window, xui_window_find(window, "divider"),
-        xui_window_find(window, "sidebar"), xui_window_find(window, "conversation"), &splitter, 212) &&
-        xui_window_attach_edit(window, composer, "", XUI_EDIT_MULTILINE) &&
-        xui_window_focus(window, composer);
+    const xui_widget_id sidebar = xui_window_find(window, "sidebar");
+    const xui_widget_id divider = xui_window_find(window, "divider");
+    const xui_widget_id conversation = xui_window_find(window, "conversation");
+    const xui_widget_id editor = xui_window_find_slot(window, "editor");
+    const xui_widget_id search = xui_window_find_slot(window, "search");
+    xui_rect sidebar_bounds, divider_bounds;
+    if (!xui_window_bounds(window, sidebar, &sidebar_bounds) ||
+        !xui_window_bounds(window, divider, &divider_bounds)) {
+        snprintf(error, capacity, "The Codua layout requires sidebar and divider panels");
+        return false;
+    }
+    const xui_window_splitter splitter = {
+        .axis = XUI_SPLIT_X, .size = divider_bounds.width, .first_min = 240, .second_min = 350,
+    };
+    const xui_edit_options prompt = {"问点什么，或描述一个任务…   @ 引用文件", XUI_EDIT_SCROLLBAR_AUTO};
+    const xui_edit_options query = {.placeholder = "搜索会话或工作区"};
+    if (!xui_window_attach_splitter(window, divider, sidebar, conversation, &splitter, sidebar_bounds.width) ||
+        !xui_window_attach_edit_with_options(window, editor, "", XUI_EDIT_MULTILINE, &prompt) ||
+        !xui_window_attach_edit_with_options(window, search, "", XUI_EDIT_SINGLE_LINE, &query) ||
+        !xui_window_set_visible(window, xui_window_find(window, "inspector"), false) ||
+        !xui_window_set_visible(window, xui_window_find(window, "rename"), false) ||
+        !xui_window_set_visible(window, xui_window_find(window, "rename_save"), false) ||
+        !xui_window_set_visible(window, xui_window_find(window, "rename_cancel"), false) ||
+        !xui_window_set_visible(window, xui_window_find(window, "conversation_header"), false) ||
+        !xui_window_set_visible(window, xui_window_find(window, "transcript_frame"), false)) {
+        snprintf(error, capacity, "Could not initialize the Codua layout controls");
+        return false;
+    }
+    return true;
 }
 
 static bool apply_theme(xui_window *window, const codua_theme *theme)
 {
-    return xui_window_set_theme(window, &theme->widgets) &&
-        xui_window_set_edit_colors(window, xui_window_find_slot(window, "composer"), theme->field, theme->heading) &&
+    const struct { const char *id; xui_color color; } colors[] = {
+        {"title_bar", theme->title}, {"sidebar", theme->sidebar}, {"inspector", theme->sidebar},
+        {"tab_rule", theme->tab_rule}, {"composer", theme->widgets.control.outline},
+        {"composer_fill", theme->field}, {"composer_mode_badge", theme->mode_badge},
+        {"caption", theme->heading}, {"heading", theme->heading}, {"welcome_title", theme->heading},
+        {"welcome_hint", theme->secondary}, {"composer_hint", theme->secondary}, {"composer_mode", theme->heading},
+        {"activity", theme->secondary}, {"readiness", theme->secondary},
+    };
+    for (size_t i = 0; i < sizeof(colors) / sizeof(*colors); ++i) {
+        if (!xui_window_set_color(window, xui_window_find(window, colors[i].id), colors[i].color)) return false;
+    }
+    const xui_button_style starter = {theme->widgets.tree.hover, theme->mode_badge,
+        theme->widgets.tree.selected, theme->heading, 14};
+    const xui_button_style send = {theme->send, theme->send, theme->send, theme->send_text, 14};
+    const char *const actions[] = {"start_project", "start_feature", "start_debug", "chat_tab"};
+    for (size_t i = 0; i < sizeof(actions) / sizeof(*actions); ++i) {
+        if (!xui_window_set_button_style(window, xui_window_find(window, actions[i]), &starter)) return false;
+    }
+    const xui_button_style title_icon = {theme->title, theme->mode_badge,
+        theme->widgets.tree.selected, theme->heading, 14};
+    const xui_button_style sidebar_button = {theme->sidebar, theme->mode_badge,
+        theme->widgets.tree.selected, theme->heading, 14};
+    const xui_button_style attach_button = {theme->field, theme->mode_badge,
+        theme->widgets.tree.selected, theme->heading, 14};
+    return xui_window_set_button_style(window, xui_window_find(window, "send"), &send) &&
+        xui_window_set_button_style(window, xui_window_find(window, "show_sidebar"), &title_icon) &&
+        xui_window_set_button_style(window, xui_window_find(window, "main_menu"), &title_icon) &&
+        xui_window_set_button_style(window, xui_window_find(window, "collapse_sidebar"), &sidebar_button) &&
+        xui_window_set_button_style(window, xui_window_find(window, "attach"), &attach_button) &&
+        xui_window_set_theme(window, &theme->widgets) &&
         xui_window_set_color(window, XUI_ROOT, theme->background) &&
-        xui_window_set_color(window, xui_window_find(window, "sidebar"), theme->sidebar) &&
-        xui_window_set_color(window, xui_window_find(window, "divider"), theme->divider) &&
-        xui_window_set_color(window, xui_window_find(window, "composer_frame"), theme->divider) &&
-        xui_window_set_color(window, xui_window_find(window, "composer_fill"), theme->field) &&
-        xui_window_set_color(window, xui_window_find(window, "history_title"), theme->heading) &&
-        xui_window_set_color(window, xui_window_find(window, "title"), theme->heading);
+        xui_window_set_edit_colors(window, xui_window_find_slot(window, "editor"), theme->field, theme->heading) &&
+        xui_window_set_edit_colors(window, xui_window_find_slot(window, "search"), theme->field, theme->heading) &&
+        xui_window_set_edit_colors(window, xui_window_find_slot(window, "rename"), theme->field, theme->heading);
 }
 
 static bool check_view(xui_window *window, const codua_theme *theme)
 {
     xui_theme actual_theme;
     if (!xui_window_get_theme(window, &actual_theme) ||
-        memcmp(&actual_theme.tree.text, &theme->widgets.tree.text, sizeof(xui_color)) != 0) return false;
+        memcmp(&actual_theme.tree.text, &theme->widgets.tree.text, sizeof(xui_color)) != 0 ||
+        memcmp(&actual_theme.control.outline, &theme->widgets.control.outline, sizeof(xui_color)) != 0) return false;
 
-    const xui_widget_id composer = xui_window_find_slot(window, "composer");
+    xui_rect previous, resized, editor_bounds;
+    const xui_widget_id conversation = xui_window_find(window, "conversation");
+    const xui_widget_id divider = xui_window_find(window, "divider");
+    const xui_widget_id composer = xui_window_find_slot(window, "editor");
+    if (!xui_window_bounds(window, conversation, &previous) || previous.width <= 0 || previous.height <= 0 ||
+        !xui_window_set_splitter_position(window, divider, 240) ||
+        !xui_window_bounds(window, conversation, &resized) || resized.x <= 0 || resized.width <= 0 ||
+        !xui_window_bounds(window, composer, &editor_bounds) || editor_bounds.width <= 0 || editor_bounds.height <= 0 ||
+        xui_window_select_count(window, xui_window_find(window, "models")) < 1) return false;
     const char draft[] = "Codua 原生界面\n多行输入";
     if (!xui_window_set_edit_text(window, composer, draft)) return false;
 
@@ -59,7 +133,7 @@ static bool check_view(xui_window *window, const codua_theme *theme)
     return matches;
 }
 
-int main(int argc, char **argv)
+int codua_layout_preview(int argc, char **argv)
 {
     bool self_test = false;
     const char *theme_name = "classic";
@@ -95,4 +169,31 @@ int main(int argc, char **argv)
     if (!ok) fprintf(stderr, "%s\n", *error ? error : "Could not run the Codua native UI");
     xui_window_destroy(window);
     return ok ? 0 : 1;
+}
+
+static int open_layout_window(lua_State *lua)
+{
+    const char *theme_name = luaL_optstring(lua, 1, "classic");
+    const codua_theme *theme = codua_theme_find(theme_name);
+    if (!theme) return luaL_argerror(lua, 1, "expected classic, light, or dark");
+    xui_window **handle = xui_lua_window_handle(lua);
+    char error[256] = {0};
+    *handle = xui_window_open(940, 650, "Codua");
+    if (!*handle || !load_view(*handle, error, sizeof(error)) || !apply_theme(*handle, theme)) {
+        xui_window_destroy(*handle);
+        *handle = NULL;
+        lua_pushnil(lua);
+        lua_pushstring(lua, *error ? error : "Could not initialize the Codua native UI");
+        return 2;
+    }
+    return 1;
+}
+
+int luaopen_codua_native_view(lua_State *lua)
+{
+    luaL_requiref(lua, "xui", luaopen_xui, 0);
+    lua_pop(lua, 1);
+    static const luaL_Reg methods[] = {{"open", open_layout_window}, {NULL, NULL}};
+    luaL_newlib(lua, methods);
+    return 1;
 }
