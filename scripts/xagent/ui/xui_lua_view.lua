@@ -22,7 +22,18 @@ local function make_layout(profiles)
         children = {
             {type = 'panel', id = 'sidebar', children = {
                 button('new', '新对话', {left = 16, right = 8, top = 16, height = 36}),
-                {type = 'tree', id = 'history', left = 16, right = 8, top = 64, bottom = 16, on_select = 'open'},
+                {type = 'tree', id = 'history', left = 16, right = 8, top = 64, bottom = 92, on_select = 'open'},
+                {type = 'panel', id = 'history_actions', left = 16, right = 8, bottom = 16, height = 68, children = {
+                    button('rename', '改名', {left = 0, top = 0, width = 46, height = 30}),
+                    button('pin', '置顶', {left = 52, right = 0, top = 0, height = 30}),
+                    button('delete', '删除会话', {left = 0, right = 0, bottom = 0, height = 30}),
+                }},
+                {type = 'panel', id = 'history_prompt', left = 16, right = 8, top = 64, bottom = 16, children = {
+                    {type = 'label', id = 'history_question', left = 0, right = 0, top = 0, height = 28},
+                    {type = 'slot', id = 'history_edit', left = 0, right = 0, top = 34, height = 30},
+                    button('history_cancel', '取消', {left = 0, top = 76, width = 54, height = 30}),
+                    button('history_confirm', '保存', {right = 0, top = 76, width = 54, height = 30}),
+                }},
             }},
             {type = 'panel', id = 'history_divider', color = '#212b3a'},
             {type = 'panel', id = 'conversation', children = {
@@ -39,14 +50,73 @@ local function make_layout(profiles)
 end
 
 function View:refresh_history(items)
-    local rows = {}
+    local rows, recent, lookup = {}, {}, {}
     for _, item in ipairs(items) do
         if type(item.id) == 'string' or type(item.id) == 'number' then
-            rows[#rows + 1] = {id = self.session_token(item.id),
-                label = text.valid_utf8(tostring(item.title or '未命名会话')):gsub('%z', ' ')}
+            local token = self.session_token(item.id)
+            if not lookup[token] then
+                lookup[token] = item
+                local title = text.valid_utf8(tostring(item.title or '未命名会话')):gsub('[%z\r\n]', ' ')
+                local group = item.pinned and rows or recent
+                group[#group + 1] = {id = token, label = item.pinned and '★ ' .. title or title}
+            end
         end
     end
-    assert(self.window:set_tree_nodes('history', rows))
+    table.move(recent, 1, #recent, #rows + 1, rows)
+    self.history_items = lookup
+    assert(self.history:refresh_nodes(rows))
+end
+
+function View:sync_history_selection()
+    local item = self.history_items[self.token]
+    local selected = item and self.token or nil
+    if self.history:get_selection() ~= selected then assert(self.history:set_selection(selected)) end
+    local enabled = item ~= nil and not self.busy
+    if self.history_actions:is_enabled() ~= enabled then assert(self.history_actions:set_enabled(enabled)) end
+    assert(self.window:set_text('pin', item and item.pinned and '取消置顶' or '置顶'))
+end
+
+function View:show_history_prompt(action)
+    self.history_prompt = action
+    local opening = action ~= nil
+    local renaming = action == 'rename'
+    assert(self.history:set_visible(not opening))
+    assert(self.history_actions:set_visible(not opening))
+    assert(self.history_form:set_visible(opening))
+    assert(self.conversation:set_enabled(not opening))
+    assert(self.new_button:set_enabled(not opening))
+    assert(self.window:set_shortcut('escape', {}, opening and 'history_cancel' or nil))
+    if opening then
+        assert(self.window:set_text('history_question', renaming and '输入会话名称' or '删除选中的会话？'))
+        assert(self.window:set_text('history_confirm', renaming and '保存' or '删除'))
+        assert(self.history_edit:set_visible(renaming))
+        if renaming then
+            local title = self.history_items[self.token].title or ''
+            assert(self.history_edit:set_text(text.valid_utf8(tostring(title)):gsub('[%z\r\n]', ' ')))
+            self.history_edit:focus()
+        else
+            self.history_cancel:focus()
+        end
+    else
+        self.composer:focus()
+    end
+end
+
+function View:handle_history_prompt(event)
+    if event.action == 'history_cancel' then
+        self:show_history_prompt(nil)
+    elseif event.action == 'history_confirm' or (self.history_prompt == 'rename' and
+        event.type == 'submit' and event.id == 'history_edit') then
+        local action = self.history_prompt
+        local value = action == 'rename' and (event.text or assert(self.history_edit:get_text())) or ''
+        if action == 'rename' and not value:find('%S') then
+            assert(self.window:set_text('history_question', '请输入会话名称'))
+            self.history_edit:focus()
+            return
+        end
+        self:show_history_prompt(nil)
+        self.request = {self.token, action, self.profile, value}
+    end
 end
 
 function View:set_busy(busy)
@@ -57,6 +127,7 @@ function View:set_busy(busy)
         assert(self.model:set_value(self.profile))
     end
     assert(self.model:set_enabled(not busy and #self.profiles > 0))
+    self:sync_history_selection()
 end
 
 function M.open(xui, items, profiles, session_token, self_test)
@@ -72,10 +143,20 @@ function M.open(xui, items, profiles, session_token, self_test)
     assert(window:attach_edit('composer', '', 'multiline'))
     view.composer = assert(window:find('composer'))
     view.model = assert(window:find('model'))
+    view.history = assert(window:find('history'))
+    view.history_actions = assert(window:find('history_actions'))
+    view.history_form = assert(window:find('history_prompt'))
+    view.history_cancel = assert(window:find('history_cancel'))
+    view.new_button = assert(window:find('new'))
+    view.conversation = assert(window:find('conversation'))
+    view.history_edit = assert(window:find('history_edit'))
+    assert(view.history_edit:attach_edit(''))
+    assert(view.history_form:set_visible(false))
     if #profiles == 0 then assert(view.model:set_enabled(false)) end
     assert(window:set_shortcut('enter', {'primary'}, 'send_prompt', 'composer'))
     view.composer:focus()
     view:refresh_history(items)
+    view:sync_history_selection()
     return view
 end
 
@@ -97,14 +178,22 @@ function View:step()
     while true do
         local event = self.window:poll_event()
         if not event then break end
-        if event.action == 'send' and self.busy then
+        if self.history_prompt then
+            self:handle_history_prompt(event)
+        elseif event.action == 'send' and self.busy then
             self.cancel = true
+        elseif event.action == 'open' and self.busy then
+            self:sync_history_selection()
         elseif event.type == 'change' and event.id == 'model' then
             if not self.busy and self.profiles[event.value] then self.profile = event.value end
         elseif not self.busy and not self.request then
             if event.action == 'new' or event.action == 'open' then
                 self.composer:focus()
                 self.request = {event.node_id or 'new', 'open', self.profile, ''}
+            elseif self.history_items[self.token] and (event.action == 'rename' or event.action == 'delete') then
+                self:show_history_prompt(event.action)
+            elseif self.history_items[self.token] and event.action == 'pin' then
+                self.request = {self.token, 'pin', self.profile, ''}
             elseif event.action == 'send' or event.action == 'send_prompt' then
                 if event.action == 'send' then self.composer:focus() end
                 local prompt = assert(self.window:get_edit_text('composer'))
@@ -123,6 +212,7 @@ function View:poll_request()
     self.request = nil
     if request then
         self.token = request[1]
+        self:sync_history_selection()
         return table.unpack(request)
     end
 end
@@ -206,7 +296,9 @@ end
 function View:receive(item, current, state, items)
     if self:should_close() then return false end
     if items then self:refresh_history(items) end
+    local previous_token = self.token
     self.token = state.resolved or self.token
+    if items or self.token ~= previous_token then self:sync_history_selection() end
     local streaming = state.kind == 'stream'
     if (streaming or state.kind == 'sent') and not self.sent then
         assert(self.window:set_edit_text('composer', ''))

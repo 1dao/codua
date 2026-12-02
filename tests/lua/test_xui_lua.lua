@@ -11,6 +11,7 @@ local pending = {}
 local phase, preserved, previous_limit = 'initial'
 local begin_ms = xtimer.now_ms()
 local prompt = '第一行\n第二行 🙂'
+local renamed = '离线会话改名 🙂'
 local first = '中途 **中😀**\n\n~~~lua\nlocal answer = "中文"\n~~~\n\n' .. ('初段输出\n'):rep(48)
 local more = ('追加输出\n'):rep(18)
 local complete = first .. more .. ('离线回复\n'):rep(12)
@@ -20,6 +21,10 @@ local function find_row(predicate)
     for _, row in ipairs(rows or {}) do
         if predicate(row) then return row end
     end
+end
+
+local function click(action)
+    pending[#pending + 1] = {type = 'click', action = action}
 end
 
 return {
@@ -98,6 +103,7 @@ return {
         assert(native:set_edit_text('composer', prompt))
         assert(native:get_edit_text('composer') == prompt)
         local model = assert(native:find('model'))
+        assert(not native:find('history_actions'):is_enabled())
         assert(model:is_enabled() and model:get_value() == 1)
         assert(model:set_value(2) and model:get_value() == 2)
         pending = {
@@ -140,6 +146,47 @@ return {
             local list = require('xagent.session.session').list(dir)
             assert(#list == 1)
             assert(require('xagent.session.session').load(list[1].path).transcript[2].content == complete)
+            assert(native:find('history_actions'):is_enabled())
+            assert(native:find('history'):get_selection())
+            click('rename')
+            phase = 'rename'
+        elseif phase == 'rename' then
+            local edit = assert(native:find('history_edit'))
+            assert(edit:has_focus() and #edit:get_text() > 0)
+            assert(edit:set_text('  '))
+            click('history_confirm')
+            phase = 'blank_rename'
+        elseif phase == 'blank_rename' then
+            local edit = assert(native:find('history_edit'))
+            assert(edit:has_focus() and edit:set_text(renamed))
+            pending[#pending + 1] = {type = 'submit', id = 'history_edit', text = renamed}
+            phase = 'renamed'
+        elseif phase == 'renamed' then
+            local _, name = native:find('history'):get_selection()
+            local items = require('xagent.session.session').list(dir)
+            assert(name == renamed and items[1].title == renamed)
+            click('pin')
+            phase = 'pinned'
+        elseif phase == 'pinned' then
+            local _, name = native:find('history'):get_selection()
+            assert(name == '★ ' .. renamed and require('xagent.session.session').list(dir)[1].pinned)
+            click('pin')
+            phase = 'unpinned'
+        elseif phase == 'unpinned' then
+            assert(not require('xagent.session.session').list(dir)[1].pinned)
+            click('delete')
+            pending[#pending + 1] = {type = 'shortcut', action = 'history_cancel'}
+            phase = 'delete_cancelled'
+        elseif phase == 'delete_cancelled' then
+            assert(#require('xagent.session.session').list(dir) == 1)
+            assert(native:find('history_actions'):is_enabled())
+            click('delete')
+            click('history_confirm')
+            phase = 'deleted'
+        elseif phase == 'deleted' then
+            assert(#require('xagent.session.session').list(dir) == 0)
+            assert(native:find('history'):get_selection() == nil)
+            assert(not native:find('history_actions'):is_enabled())
             print('XUI_LUA_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end
