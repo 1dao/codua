@@ -1,3 +1,6 @@
 [submodule "core"]
 	path = core
 	url = https://github.com/1dao/xnet2lua.git
+[submodule "xui"]
+	path = xui
+	url = https://github.com/1dao/xui.git

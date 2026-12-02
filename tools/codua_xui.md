@@ -1,8 +1,10 @@
 # Codua 的两种 xui 界面
 
-在 Windows 上，从 Codua 根目录运行。先初始化 `core` 子模块，并将 xui 源码检出到 `xui/`。下文的 `make` 也可以用 `mingw32-make`。
+在 Windows 上，从 Codua 根目录运行。先初始化 `core` 和 `xui` 子模块。下文的 `make` 也可以用 `mingw32-make`。
 
 ```powershell
+git submodule update --init --recursive
+
 make
 .\bin\xnet.exe scripts/xagent/xui.lua
 
