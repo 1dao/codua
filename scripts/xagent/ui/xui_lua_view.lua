@@ -1,5 +1,6 @@
 local xutils = require('xutils')
 local text = dofile('scripts/core/share/xtext.lua')
+local pathutil = dofile('scripts/core/share/xpath.lua')
 local rich_text = require('xagent.ui.xui_rich_text')
 
 local M = {}
@@ -42,7 +43,8 @@ local function make_layout(profiles)
                     items = names, selected = 1},
                 {type = 'tree', id = 'transcript', left = 4, right = 16, top = 64, bottom = 142},
                 {type = 'slot', id = 'composer', left = 4, right = 16, bottom = 58, height = 72},
-                {type = 'label', id = 'status', left = 4, right = 112, bottom = 16, height = 32},
+                {type = 'label', id = 'status', left = 4, right = 202, bottom = 16, height = 32},
+                button('reference', '引用文件', {right = 108, bottom = 16, width = 84, height = 32}),
                 button('send', '发送', {right = 16, bottom = 16, width = 84, height = 32}),
             }},
         },
@@ -127,7 +129,49 @@ function View:set_busy(busy)
         assert(self.model:set_value(self.profile))
     end
     assert(self.model:set_enabled(not busy and #self.profiles > 0))
+    assert(self.reference:set_enabled(not busy))
     self:sync_history_selection()
+end
+
+local function reference_path(path, workspace)
+    local compare_path = path
+    if pathutil.is_windows then
+        path = path:gsub('\\', '/')
+        workspace = workspace:gsub('\\', '/')
+        compare_path = path:lower()
+    end
+    local prefix = workspace:gsub('/+$', '') .. '/'
+    if compare_path:sub(1, #prefix) == (pathutil.is_windows and prefix:lower() or prefix) then
+        path = path:sub(#prefix + 1)
+    end
+    return path
+end
+
+function View:choose_reference()
+    local composer = self.composer
+    if not composer:focus() then return end
+    local first, last = composer:get_edit_selection()
+    if first == nil then
+        assert(self.window:set_text('status', '无法读取输入位置。'))
+        return
+    end
+    local draft = assert(composer:get_text())
+    local path, err = self.window:open_file({title = '选择要引用的文件', directory = self.workspace})
+    if self:should_close() then return end
+    composer:focus()
+    local restored = composer:get_text() == draft and composer:set_edit_selection(first, last)
+    if not path then
+        if err then assert(self.window:set_text('status', '无法打开文件选择窗口。')) end
+        return
+    end
+    path = reference_path(path, self.workspace)
+    if path == '' or path:find('[%z\r\n"]') then
+        assert(self.window:set_text('status', '文件路径含有引号或换行，无法引用。'))
+        return
+    end
+    local separator = first > 0 and not draft:sub(first, first):match('%s') and ' ' or ''
+    local inserted = restored and composer:replace_selection(separator .. '@"' .. path .. '" ')
+    if not inserted then assert(self.window:set_text('status', '无法在输入框插入文件引用。')) end
 end
 
 function View:show_transcript_menu(point)
@@ -147,7 +191,7 @@ end
 function M.open(xui, items, profiles, session_token, self_test)
     local window = assert(xui.open(940, 650, 'Codua · Lua UI'))
     local view = setmetatable({window = window, profiles = profiles, profile = 1, busy = false,
-        session_token = session_token, token = 'new', self_test = self_test,
+        session_token = session_token, token = 'new', self_test = self_test, workspace = xutils.cwd(),
         transcript_generation = 0, transcript_blocks = setmetatable({}, {__mode = 'k'})}, View)
     assert(window:load_layout(assert(xutils.json_pack(make_layout(profiles)))))
     assert(window:attach_splitter('history_divider', 'sidebar', 'conversation',
@@ -157,6 +201,7 @@ function M.open(xui, items, profiles, session_token, self_test)
     assert(window:attach_edit('composer', '', 'multiline'))
     view.composer = assert(window:find('composer'))
     view.model = assert(window:find('model'))
+    view.reference = assert(window:find('reference'))
     view.history = assert(window:find('history'))
     view.history_actions = assert(window:find('history_actions'))
     view.history_form = assert(window:find('history_prompt'))
@@ -210,6 +255,8 @@ function View:step()
                 self:show_history_prompt(event.action)
             elseif self.history_items[self.token] and event.action == 'pin' then
                 self.request = {self.token, 'pin', self.profile, ''}
+            elseif event.action == 'reference' then
+                self:choose_reference()
             elseif event.action == 'send' or event.action == 'send_prompt' then
                 if event.action == 'send' then self.composer:focus() end
                 local prompt = assert(self.window:get_edit_text('composer'))
@@ -314,6 +361,7 @@ function View:receive(item, current, state, items)
     if items then self:refresh_history(items) end
     local previous_token = self.token
     self.token = state.resolved or self.token
+    if current and current.cwd then self.workspace = current.cwd end
     if items or self.token ~= previous_token then self:sync_history_selection() end
     local streaming = state.kind == 'stream'
     if (streaming or state.kind == 'sent') and not self.sent then

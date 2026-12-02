@@ -10,9 +10,12 @@ local app, fixture, native, transcript, rows, scroll_mode
 local pending = {}
 local selected_text, menu_pick, clipboard
 local menu_calls = 0
-local phase, preserved, previous_limit = 'initial'
+local picked_file
+local phase, preserved, previous_limit = 'reference_cancel'
 local begin_ms = xtimer.now_ms()
 local prompt = '第一行\n第二行 🙂'
+local draft_prefix, draft_suffix = '首行\n甲', '乙 后文'
+local reference_name = '带 空格🙂.txt'
 local renamed = '离线会话改名 🙂'
 local first = '中途 **中😀**\n\n~~~lua\nlocal answer = "中文"\n~~~\n\n' .. ('初段输出\n'):rep(48)
 local more = ('追加输出\n'):rep(18)
@@ -50,6 +53,7 @@ return {
         require('xagent.core.loop').run = function(opts)
             assert(opts.cfg.model == 'offline')
             assert(not native:find('model'):is_enabled())
+            assert(not native:find('reference'):is_enabled())
             assert(opts.messages[#opts.messages].content == prompt)
             opts.on_event({type = 'text', text = first})
             fixture = coroutine.running()
@@ -72,6 +76,12 @@ return {
                     assert(#items == 1 and items[1] == '复制选中文字')
                     menu_calls = menu_calls + 1
                     return menu_pick
+                end,
+                open_file = function(_, options)
+                    assert(options.directory == utils.cwd())
+                    -- Model a picker that resets the selection when it changes focus.
+                    assert(native:find('composer'):set_edit_selection(0))
+                    return picked_file
                 end,
                 set_clipboard = function(_, value)
                     clipboard = value
@@ -113,23 +123,40 @@ return {
         local _, _, resized_width = sidebar:bounds()
         assert(resized_width == sidebar_width + 64 and editor:bounds() == editor_x + 64)
         assert(editor:has_focus())
-        assert(native:set_edit_text('composer', prompt))
-        assert(native:get_edit_text('composer') == prompt)
+        assert(editor:set_text(draft_prefix .. '🙂' .. draft_suffix))
+        assert(editor:set_edit_selection(#draft_prefix, #draft_prefix + #'🙂'))
         local model = assert(native:find('model'))
         assert(not native:find('history_actions'):is_enabled())
         assert(model:is_enabled() and model:get_value() == 1)
-        assert(model:set_value(2) and model:get_value() == 2)
-        pending = {
-            {type = 'change', id = 'model', value = 2},
-            {type = 'shortcut', action = 'send_prompt', id = 'composer'},
-            {type = 'change', id = 'model', value = 1},
-        }
-        assert(model:set_value(1))
+        click('reference')
     end,
     __update = function()
         app.__update()
         if not native then return end
-        if phase == 'initial' and fixture and find_row(function(row) return row.kind == 'code' end) then
+        if phase == 'reference_cancel' then
+            local editor = assert(native:find('composer'))
+            local start, finish = editor:get_edit_selection()
+            assert(start == #draft_prefix and finish == #draft_prefix + #'🙂')
+            assert(editor:get_text() == draft_prefix .. '🙂' .. draft_suffix and editor:has_focus())
+            picked_file = utils.cwd():gsub('[/\\]+$', '') .. '/docs/' .. reference_name
+            click('reference')
+            phase = 'reference_inserted'
+        elseif phase == 'reference_inserted' then
+            local editor = assert(native:find('composer'))
+            local inserted = draft_prefix .. ' @"docs/' .. reference_name .. '" '
+            local start, finish = editor:get_edit_selection()
+            assert(editor:get_text() == inserted .. draft_suffix and start == #inserted and finish == start)
+            assert(editor:has_focus() and editor:set_text(prompt))
+            local model = assert(native:find('model'))
+            assert(model:set_value(2) and model:get_value() == 2)
+            pending = {
+                {type = 'change', id = 'model', value = 2},
+                {type = 'shortcut', action = 'send_prompt', id = 'composer'},
+                {type = 'change', id = 'model', value = 1},
+            }
+            assert(model:set_value(1))
+            phase = 'initial'
+        elseif phase == 'initial' and fixture and find_row(function(row) return row.kind == 'code' end) then
             local code = assert(find_row(function(row) return row.kind == 'code' end))
             assert(code.language == 'lua' and code.label == 'local answer = "中文"')
             local bold = assert(find_row(function(row) return row.bold ~= nil end))
@@ -156,6 +183,7 @@ return {
             assert(native:get_edit_text('composer') == '')
             local model = assert(native:find('model'))
             assert(model:is_enabled() and model:get_value() == 2)
+            assert(native:find('reference'):is_enabled())
             local list = require('xagent.session.session').list(dir)
             assert(#list == 1)
             assert(require('xagent.session.session').load(list[1].path).transcript[2].content == complete)
