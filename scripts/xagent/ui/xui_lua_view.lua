@@ -14,14 +14,19 @@ end
 local layout = {
     type = 'panel', id = 'root', left = 0, right = 0, top = 0, bottom = 0,
     children = {
-        button('new', '新对话', {left = 16, top = 16, width = 188, height = 36}),
-        {type = 'tree', id = 'history', left = 16, width = 188, top = 64, bottom = 16, on_select = 'open'},
-        {type = 'label', id = 'title', left = 224, right = 210, top = 16, height = 36, text = '新对话', size = 18},
-        button('model', '选择模型', {right = 16, top = 16, width = 184, height = 36}),
-        {type = 'tree', id = 'transcript', left = 224, right = 16, top = 64, bottom = 142},
-        {type = 'slot', id = 'composer', left = 224, right = 16, bottom = 58, height = 72},
-        {type = 'label', id = 'status', left = 224, right = 112, bottom = 16, height = 32},
-        button('send', '发送', {right = 16, bottom = 16, width = 84, height = 32}),
+        {type = 'panel', id = 'sidebar', children = {
+            button('new', '新对话', {left = 16, right = 8, top = 16, height = 36}),
+            {type = 'tree', id = 'history', left = 16, right = 8, top = 64, bottom = 16, on_select = 'open'},
+        }},
+        {type = 'panel', id = 'history_divider', color = '#212b3a'},
+        {type = 'panel', id = 'conversation', children = {
+            {type = 'label', id = 'title', left = 4, right = 210, top = 16, height = 36, text = '新对话', size = 18},
+            button('model', '选择模型', {right = 16, top = 16, width = 184, height = 36}),
+            {type = 'tree', id = 'transcript', left = 4, right = 16, top = 64, bottom = 142},
+            {type = 'slot', id = 'composer', left = 4, right = 16, bottom = 58, height = 72},
+            {type = 'label', id = 'status', left = 4, right = 112, bottom = 16, height = 32},
+            button('send', '发送', {right = 16, bottom = 16, width = 84, height = 32}),
+        }},
     },
 }
 
@@ -48,6 +53,8 @@ function M.open(xui, items, profiles, session_token, self_test)
         session_token = session_token, token = 'new', self_test = self_test,
         transcript_generation = 0, transcript_blocks = setmetatable({}, {__mode = 'k'})}, View)
     assert(window:load_layout(assert(xutils.json_pack(layout))))
+    assert(window:attach_splitter('history_divider', 'sidebar', 'conversation',
+        {position = 212, first_min = 148, second_min = 340}))
     view.transcript = assert(window:find('transcript'))
     assert(view.transcript:set_focus_enabled(false))
     assert(window:attach_edit('composer', '', 'multiline'))
