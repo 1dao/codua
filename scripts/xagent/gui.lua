@@ -828,8 +828,10 @@ local function submit()
     sess:add_user(content)
 
     local co = coroutine.create(function()
-        sess:run(handler)
-        pcall(function() sess:save() end)   -- save the session that RAN (the active tab may have changed)
+        local first_turn = sess:turn_count() == 1
+        sess:run(handler, true)
+        local ok, saved = pcall(function() return sess:save() end)
+        if ok and saved and first_turn then S.history_items = session.list() end
     end)
     local ok, err = coroutine.resume(co)
     if not ok then handler({ type = 'error', error = err }) end

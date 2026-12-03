@@ -292,7 +292,7 @@ local function update()
                     turn.status = '正在压缩上下文…'
                 end
                 turn.dirty = true
-            end)
+            end, true)
         end)
         active_turn = nil
         if window.closing then return end

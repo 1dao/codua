@@ -39,6 +39,56 @@ spec.describe('session persistence', function()
     end)
 end)
 
+spec.describe('first-turn title', function()
+    local loop = require('xagent.core.loop')
+    local provider = require('xagent.llm.provider')
+
+    spec.it('summarizes once, persists the title, and falls back on request failure', function()
+        local original_run, original_stream = loop.run, provider.stream_message
+        local requests, fail = 0, false
+        loop.run = function(opts)
+            opts.on_event({type = 'done', stop_reason = 'end_turn'})
+            return {stop_reason = 'end_turn'}
+        end
+        provider.stream_message = function(_, params, cb)
+            requests = requests + 1
+            spec.equal(#params.messages, 1)
+            spec.equal(params.messages[1].content, '帮我检查会话保存逻辑')
+            spec.equal(params.tools, nil)
+            if fail then return cb.on_error('offline') end
+            cb.on_done({message = {content = {{type = 'text', text = ' 检查会话保存\n'}}}})
+        end
+
+        local ok, err = pcall(function()
+            local function run(s, on_event)
+                local co = coroutine.create(function() s:run(on_event, true) end)
+                assert(coroutine.resume(co))
+                spec.equal(coroutine.status(co), 'dead')
+            end
+            local s = session.new({cfg = {}})
+            s:add_user('帮我检查会话保存逻辑')
+            run(s, function(event)
+                if event.type == 'done' then spec.equal(s.title, '检查会话保存') end
+            end)
+            local path = assert(s:save('.'))
+            local loaded = session.load(path, {cfg = {}})
+            os.remove(path)
+            spec.equal(loaded.title, '检查会话保存')
+            run(loaded:add_user('继续'))
+            run(session.new({cfg = {}, title = '手动标题'}):add_user('首条消息'))
+            spec.equal(requests, 1)
+
+            fail = true
+            local fallback = session.new({cfg = {}}):add_user('帮我检查会话保存逻辑')
+            run(fallback)
+            spec.equal(fallback.title, '帮我检查会话保存逻辑')
+            spec.equal(requests, 2)
+        end)
+        loop.run, provider.stream_message = original_run, original_stream
+        assert(ok, err)
+    end)
+end)
+
 spec.describe('session skills listing', function()
     local skills = require('xagent.skills')
     local listing = '<system-reminder>\nskills A\n</system-reminder>'
