@@ -6,6 +6,8 @@ if not exist "%~dp0core\3rd\libdeflate\libdeflate.h" (
     exit /b 1
 )
 
+if /i "%~1"=="codua" goto build_codua
+
 pushd "%~dp0core" || exit /b 1
 rem Export the Lua API used by Windows modules loaded into this runtime.
 rem Keep the import library under a separate name from the core build's cleanup.
@@ -21,4 +23,19 @@ if not exist "%~dp0bin\." (
 )
 copy /Y "%~dp0core\bin\xnet.exe" "%~dp0bin\xnet.exe" >nul || exit /b 1
 echo Built "%~dp0bin\xnet.exe"
+exit /b 0
+
+
+:build_codua
+where mingw32-make.exe >nul 2>&1
+if errorlevel 1 (
+    echo Error: mingw32-make.exe must be available on PATH to build Codua. 1>&2
+    exit /b 1
+)
+pushd "%~dp0" || exit /b 1
+mingw32-make.exe codua
+set "build_exit=%errorlevel%"
+popd
+if not "%build_exit%"=="0" exit /b %build_exit%
+echo Built "%~dp0bin\codua.exe"
 exit /b 0
