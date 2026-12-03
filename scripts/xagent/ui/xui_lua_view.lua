@@ -185,12 +185,12 @@ end
 function View:show_conversation_actions()
     local item = self.history_items[self.token]
     if not item then return end
-    local choice = self.window:popup_menu_at({item.pinned and '取消置顶' or '置顶', '重命名', '删除'}, 'actions', 'right')
+    local choice = self.window:popup_menu_at({item.pinned and '取消置顶' or '置顶', '重命名', false, '删除'}, 'actions', 'right')
     if choice == 1 then
         self.request = {self.token, 'pin', self.profile, ''}
     elseif choice == 2 then
         self:show_history_prompt('rename')
-    elseif choice == 3 and self.window:popup_menu_at({'取消', '确认删除会话'}, 'actions', 'right') == 2 then
+    elseif choice == 4 and self.window:popup_menu_at({'确认删除'}, 'actions', 'right') == 1 then
         self.request = {self.token, 'delete', self.profile, ''}
     end
 end
@@ -432,6 +432,7 @@ function View:step()
             end
         end
     end
+    if self.native_menu then self.native_menu:poll_watch() end
     return true
 end
 
@@ -557,6 +558,9 @@ end
 
 function View:should_close() return self.window:should_close() end
 function View:test_passed() return self.passed end
-function View:close() self.window:close() end
+function View:close()
+    if self.native_menu then self.native_menu:watch(nil) end
+    self.window:close()
+end
 
 return M

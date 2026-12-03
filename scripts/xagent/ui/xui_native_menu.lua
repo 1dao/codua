@@ -1,4 +1,5 @@
 local xutils = require('xutils')
+local xwatch = require('xwatch')
 local text = dofile('scripts/core/share/xtext.lua')
 local path = dofile('scripts/core/share/xpath.lua')
 
@@ -37,23 +38,58 @@ function Menu:reflow()
         math.max(0, width - self.left - self.right - inset), math.max(0, height - self.top - self.bottom)))
 end
 
-function Menu:show(page)
+function Menu:watch(directory)
+    if self.watcher and directory == self.watched_directory then return end
+    if self.watcher then self.watcher:close() end
+    self.watched_directory = directory
+    self.watcher = directory and xwatch.open(directory) or nil
+end
+
+function Menu:poll_watch()
+    if self.page ~= 1 or self.detail then return end
+    local now = xtimer.now_ms()
+    if now < (self.next_watch or 0) then return end
+    self.next_watch = now + 150
+    if self.watcher then
+        local paths, structural, overflow = self.watcher:read(0)
+        if paths then
+            if not overflow then
+                if not structural then return end
+                local direct = false
+                for _, changed in ipairs(paths) do
+                    if not changed:find('/', 1, true) then direct = true; break end
+                end
+                if not direct then return end
+            end
+        else
+            self:watch(nil)
+        end
+    else
+        self.next_watch = now + 1000
+    end
+    self:show(1, true)
+end
+
+function Menu:show(page, refresh)
     self.page, self.detail, self.entries = page, nil, {}
     local window = self.window
+    if page ~= 1 then self:watch(nil) end
     assert(self.panel:set_visible(page ~= nil))
     if not page then return end
     assert(self.detail_edit:set_visible(false))
     assert(self.tree:set_visible(true))
-    local rows, description = {}, ''
-    local function add(label, entry)
-        local id = tostring(#rows + 1)
+    local rows, folder_ids, description = {}, {}, ''
+    local function add(label, entry, id)
+        id = id or tostring(#rows + 1)
         rows[#rows + 1] = {id = id, label = clean(label):gsub('[\r\n]', ' ')}
         self.entries[id] = entry
+        if entry.directory then folder_ids[#folder_ids + 1] = id end
     end
     if page == 1 then
         local directory = self.directory or self.view.workspace
+        self:watch(directory)
         description = directory
-        if directory ~= self.view.workspace then add('..', {directory = path.dirname(directory)}) end
+        if directory ~= self.view.workspace then add('..', {directory = path.dirname(directory)}, 'parent') end
         local entries = xutils.list_dir(directory)
         if not entries then description = '无法读取目录。' end
         table.sort(entries or {}, function(a, b)
@@ -63,7 +99,7 @@ function Menu:show(page)
         for _, entry in ipairs(entries or {}) do
             if entry.name ~= '.' and entry.name ~= '..' then
                 local target = directory .. '/' .. entry.name
-                add(entry.name .. (entry.dir and '/' or ''), entry.dir and {directory = target} or {file = target})
+                add(entry.name, entry.dir and {directory = target} or {file = target}, target)
             end
         end
     else
@@ -86,7 +122,10 @@ function Menu:show(page)
     assert(window:set_text('inspector_title', pages[page]))
     assert(window:set_text('inspector_description', clean(description)))
     assert(window:set_text('inspector_action', '选项'))
-    assert(self.tree:set_nodes(rows))
+    assert(window:find('inspector_action'):set_visible(page ~= 1))
+    if refresh then assert(self.tree:refresh_nodes(rows))
+    else assert(self.tree:set_nodes(rows)) end
+    assert(self.tree:set_folder_icons(folder_ids))
 end
 
 function Menu:select(id)
@@ -112,6 +151,10 @@ function Menu:select(id)
     end
     self.detail, self.entries = clean(detail), {}
     assert(self.window:set_text('inspector_description', '详情'))
+    if self.page == 1 then
+        assert(self.window:set_text('inspector_action', '返回'))
+        assert(self.window:find('inspector_action'):set_visible(true))
+    end
     assert(self.tree:set_visible(false))
     assert(self.detail_edit:set_text(self.detail))
     assert(self.detail_edit:set_visible(true))
@@ -151,6 +194,8 @@ function Menu:handle(event)
         self:show(nil)
     elseif action == 'chat.inspector_select' and self.page then
         self:select(event.node_id)
+    elseif action == 'chat.inspector_action' and self.page == 1 then
+        if self.detail then self:show(1) end
     elseif action == 'chat.inspector_action' and self.page then
         local items = self.detail and {'返回列表', '复制详情'} or {'刷新'}
         if not self.detail and self.page == 4 then items[2] = '清空记录' end

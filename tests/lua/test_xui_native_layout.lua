@@ -3,6 +3,7 @@ package.path = 'scripts/?.lua;' .. package.path
 local utils = require('xutils')
 local native_view = require('codua_native_view')
 local sessions = require('xagent.session.session')
+local fs = dofile('scripts/core/share/xfs.lua')
 local dir = 'tmp/xui_native_layout_' .. utils.hex_encode(assert(xnet.random_bytes(8)))
 local prompt = '原生界面\n离线测试 🙂'
 local partial, final = '已显示的片段', '完整回复'
@@ -10,6 +11,8 @@ local app, window, turn, send, activity, button, models
 local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
 local sidebar_width
 local menu_picks = {}
+local watch_file = dir .. '/watch-fixture.txt'
+local watch_id
 
 return {
     __tick_ms = 16,
@@ -160,7 +163,7 @@ return {
             phase = 'theme'
         elseif phase == 'theme' then
             assert(window:get_theme().control.outline == '#42546DFF')
-            menu_picks = {{'actions', 3, 2}}
+            menu_picks = {{'actions', 4, 2}}
             send = {type = 'click', action = 'chat.actions'}
             phase = 'rename'
         elseif phase == 'rename' then
@@ -170,16 +173,37 @@ return {
             phase = 'pin'
         elseif phase == 'pin' then
             assert(sessions.list(dir)[1].title == '测试菜单重命名')
-            menu_picks = {{'actions', 3, 1}}
+            menu_picks = {{'actions', 4, 1}}
             send = {type = 'click', action = 'chat.actions'}
             phase = 'delete'
         elseif phase == 'delete' then
             assert(sessions.list(dir)[1].pinned)
-            menu_picks = {{'actions', 3, 3}, {'actions', 2, 2}}
+            menu_picks = {{'actions', 4, 4}, {'actions', 1, 1}}
             send = {type = 'click', action = 'chat.actions'}
             phase = 'deleted'
         elseif phase == 'deleted' then
             assert(#sessions.list(dir) == 0 and #menu_picks == 0)
+            fs.mkdirp(dir)
+            menu_picks = {{'main_menu', 5, 1}}
+            send = {type = 'click', action = 'chat.main_menu'}
+            phase = 'workspace'
+        elseif phase == 'workspace' then
+            assert(window:find('inspector_title'):get_text() == '工作区文件')
+            assert(not window:find('inspector_action'):focus())
+            send = {type = 'select', action = 'chat.inspector_select', node_id = utils.cwd() .. '/tmp'}
+            phase = 'workspace_tmp'
+        elseif phase == 'workspace_tmp' then
+            send = {type = 'select', action = 'chat.inspector_select', node_id = utils.cwd() .. '/' .. dir}
+            phase = 'workspace_watch'
+        elseif phase == 'workspace_watch' then
+            assert(window:find('inspector_description'):get_text() == utils.cwd() .. '/' .. dir)
+            watch_id = utils.cwd() .. '/' .. watch_file
+            assert(fs.write_file(watch_file, 'xwatch fixture'))
+            phase = 'watch_added'
+        elseif phase == 'watch_added' and window:find('inspector_tree'):set_selection(watch_id) then
+            assert(os.remove(watch_file))
+            phase = 'watch_removed'
+        elseif phase == 'watch_removed' and not window:find('inspector_tree'):set_selection(watch_id) then
             print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end
@@ -187,6 +211,7 @@ return {
     end,
     __uninit = function()
         if app then app.__uninit() end
+        os.remove(watch_file)
         for _, item in ipairs(sessions.list(dir)) do os.remove(item.path) end
         os.remove(dir)
     end,
