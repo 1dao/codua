@@ -41,8 +41,15 @@ local function models(fields, state)
         if (profile.key or tostring(i)) == key then selected = profile; break end
     end
     if not selected and action ~= 'model-add' then return {'error', '模型已变更，请刷新后重试。'} end
-    if action == 'model-read' then
+    if action == 'model-read' or action == 'model-form' then
         local remove = selected.source == 'json' and 'delete' or selected.overridden and 'restore' or ''
+        if action == 'model-form' then
+            local format = selected.api_format
+            if format == config.infer_api_format(selected.base_url) then format = '' end
+            return {'ok', selected.name_own or '', selected.base_url or '', selected.model or '',
+                format or '', '', proxy.redact(selected.proxy_own) or '', remove,
+                (selected.api_key and selected.api_key ~= '') and '1' or '0'}
+        end
         return {'ok', selected.name or '', selected.base_url or '', selected.model or '',
             selected.api_format or '', selected.auth_style or '', selected.auth_type or '',
             selected.source == 'json' and '自定义' or '配置文件', remove,
@@ -58,14 +65,37 @@ local function models(fields, state)
     elseif action == 'model-save' or action == 'model-add' then
         local edits = {name = fields[3], base_url = fields[4], model = fields[5],
             api_format = fields[6], api_key = fields[7], proxy = fields[8] ~= '' and fields[8] or nil}
-        if not edits.base_url or not edits.base_url:match('^https?://[^%s/]+') or not edits.model or not edits.model:find('%S') then
+        if not edits.base_url or not edits.base_url:match('^https?://[^/%s?#]+') or
+            edits.base_url:find('%s') or not edits.model or not edits.model:find('%S') then
             return {'error', '请填写 HTTP(S) 服务地址和模型名称。'}
         end
         local format = edits.api_format
         if format and format ~= '' and format ~= 'anthropic' and format ~= 'openai' and format ~= 'responses' then
             return {'error', '协议可填写 anthropic、openai 或 responses。'}
         end
-        if action == 'model-add' then
+        if selected and fields[10] == 'form' then
+            local own_name = selected.name_own or ''
+            if edits.name == own_name and own_name == selected.model then edits.name = edits.model end
+            if edits.name == own_name then edits.name = nil end
+            if edits.proxy == (proxy.redact(selected.proxy_own) or '') then
+                edits.proxy = nil
+            elseif fields[8] == '' and (selected.proxy_own or '') ~= '' then
+                edits.proxy = ''
+            end
+            local inferred = config.infer_api_format(selected.base_url)
+            if (format == '' and selected.api_format ~= inferred) or
+                (edits.base_url ~= selected.base_url and format == '') then
+                edits.api_format = config.infer_api_format(edits.base_url)
+            elseif format == '' or format == selected.api_format then
+                edits.api_format = nil
+            end
+            if edits.base_url == selected.base_url then edits.base_url = nil end
+            if edits.model == selected.model then edits.model = nil end
+            if edits.api_key == '' then edits.api_key = nil end
+        end
+        if selected and fields[10] == 'form' and next(edits) == nil then
+            success = true
+        elseif action == 'model-add' then
             success = config.add_user_model(edits)
         elseif selected.source == 'json' then
             success = config.update_user_model(selected.json_index, edits)

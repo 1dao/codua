@@ -15,13 +15,14 @@ local function clean(value)
     return text.valid_utf8(tostring(value or '')):gsub('%z', '�')
 end
 
-function M.new(view, theme, apply_theme, settings)
+function M.new(view, theme, apply_theme, settings, edit_model)
     local window = view.window
     local conversation = assert(window:find('conversation'))
     local x, y, width, height = conversation:bounds()
     local cx, cy, cw, ch = view.content:bounds()
     return setmetatable({view = view, window = window, theme = theme, apply_theme = apply_theme,
-        request = settings, panel = assert(window:find('inspector')), tree = assert(window:find('inspector_tree')),
+        request = settings, edit_model = assert(edit_model),
+        panel = assert(window:find('inspector')), tree = assert(window:find('inspector_tree')),
         detail_edit = assert(window:find('inspector_detail')),
         conversation = conversation, left = cx - x, top = cy - y, right = x + width - cx - cw,
         bottom = y + height - cy - ch}, Menu)
@@ -106,8 +107,8 @@ function Menu:show(page, refresh)
         local result = self.request({catalogs[page - 1]})
         if result[1] ~= 'ok' then description = result[2]
         elseif page == 2 then
-            description = '选择模型查看配置'
-            for i = 3, #result, 2 do add(result[i], {'model-read', result[i + 1]}) end
+            description = '选择模型进行编辑'
+            for i = 3, #result, 2 do add(result[i], {model_key = result[i + 1]}) end
         elseif page == 3 then
             description = result[2] == 'connecting' and '正在连接 MCP…' or '选择条目查看详情'
             for i = 3, #result, 3 do
@@ -121,16 +122,56 @@ function Menu:show(page, refresh)
     end
     assert(window:set_text('inspector_title', pages[page]))
     assert(window:set_text('inspector_description', clean(description)))
-    assert(window:set_text('inspector_action', '选项'))
+    assert(window:set_text('inspector_action', page == 2 and '新增' or '选项'))
     assert(window:find('inspector_action'):set_visible(page ~= 1))
     if refresh then assert(self.tree:refresh_nodes(rows))
     else assert(self.tree:set_nodes(rows)) end
     assert(self.tree:set_folder_icons(folder_ids))
 end
 
+function Menu:open_model(key)
+    local function status(message)
+        assert(self.window:set_text('inspector_description', clean(message)))
+    end
+    if self.view.busy or self.view.request then
+        status('请在本轮回复结束后修改模型设置。')
+        return
+    end
+    local values, operation, has_token = {'', 'https://', '', '', '', ''}, 'add', false
+    if key then
+        local reply = self.request({'model-form', key})
+        if reply[1] ~= 'ok' then status(reply[2]); return end
+        values = {table.unpack(reply, 2, 7)}
+        operation, has_token = reply[8], reply[9] == '1'
+    end
+    local profile = self.view.profiles[self.view.profile]
+    local active_key = profile and (profile.key or tostring(self.view.profile)) or ''
+    local result
+    local outcome, error_message = self.edit_model(self.theme, values, operation, has_token, function(fields)
+        for i, value in ipairs(fields) do fields[i] = value:match('^%s*(.-)%s*$') end
+        result = self.request({key and 'model-save' or 'model-add', key or '',
+            fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], active_key, 'form'})
+        if result[1] ~= 'ok' then return result[2] end
+    end)
+    if outcome == 'delete' or outcome == 'restore' then
+        result = self.request({'model-' .. outcome, key, '', '', '', '', '', '', active_key})
+    elseif outcome ~= 'saved' then
+        assert(self.tree:set_selection(nil))
+        if error_message then status(error_message) end
+        return
+    end
+    if result[1] ~= 'ok' then status(result[2]); return end
+    self.view:update_models(result)
+    self:show(2)
+end
+
 function Menu:select(id)
     local entry = self.entries[id]
     if not entry then return end
+    if self.page == 2 then
+        self:open_model(entry.model_key)
+        return
+    end
     if entry.directory then
         self.directory = entry.directory
         self:show(1)
@@ -140,9 +181,6 @@ function Menu:select(id)
     if entry[1] then
         local reply = self.request(entry)
         if reply[1] ~= 'ok' then detail = reply[2]
-        elseif entry[1] == 'model-read' then
-            detail = table.concat({reply[2], reply[3], '模型：' .. reply[4],
-                '协议：' .. reply[5], '来源：' .. reply[8], reply[11] == '1' and '已配置凭据' or '未配置凭据'}, '\n')
         elseif entry[1] == 'mcp-read' then
             detail = table.concat({reply[2], reply[3], reply[4], reply[6]}, '\n')
         else
@@ -196,6 +234,8 @@ function Menu:handle(event)
         self:select(event.node_id)
     elseif action == 'chat.inspector_action' and self.page == 1 then
         if self.detail then self:show(1) end
+    elseif action == 'chat.inspector_action' and self.page == 2 then
+        self:open_model()
     elseif action == 'chat.inspector_action' and self.page then
         local items = self.detail and {'返回列表', '复制详情'} or {'刷新'}
         if not self.detail and self.page == 4 then items[2] = '清空记录' end

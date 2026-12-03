@@ -7,6 +7,8 @@
 #include <windows.h>
 #include "3rd/minilua.h"
 #include "xlua/lua_xui.h"
+#include "utils.h"
+#include "win32.h"
 
 static bool load_layout_file(xui_window *window, char *error, size_t capacity)
 {
@@ -217,11 +219,109 @@ static int open_layout_window(lua_State *lua)
     return 2;
 }
 
+typedef struct {
+    lua_State *lua;
+    xui_win32_form_field *fields;
+    size_t count;
+} model_form_context;
+
+static bool save_model_form(void *opaque, HWND dialog, bool saving)
+{
+    if (!saving) return true;
+    const model_form_context *context = opaque;
+    lua_State *lua = context->lua;
+    lua_pushvalue(lua, 5);
+    lua_createtable(lua, (int)context->count, 0);
+    for (size_t i = 0; i < context->count; ++i) {
+        wchar_t *wide = xui_win32_read_control_text(context->fields[i].control);
+        char *value = wide ? xui_utf16_to_utf8_alloc(wide, wcslen(wide)) : NULL;
+        free(wide);
+        if (!value) {
+            lua_pop(lua, 2);
+            MessageBoxW(dialog, L"无法读取模型配置。", L"模型设置", MB_OK | MB_ICONWARNING);
+            return false;
+        }
+        lua_pushstring(lua, value);
+        free(value);
+        lua_rawseti(lua, -2, (lua_Integer)i + 1);
+    }
+    const bool saved = lua_pcall(lua, 1, 1, 0) == LUA_OK && lua_isnil(lua, -1);
+    if (!saved) {
+        const char *error = lua_tostring(lua, -1);
+        wchar_t *wide = error ? xui_utf8_to_utf16_alloc(error, strlen(error)) : NULL;
+        MessageBoxW(dialog, wide ? wide : L"无法保存模型配置。", L"模型设置", MB_OK | MB_ICONWARNING);
+        free(wide);
+    }
+    lua_pop(lua, 1);
+    return saved;
+}
+
+static int edit_model(lua_State *lua)
+{
+    const codua_theme *theme = codua_theme_find(luaL_checkstring(lua, 1));
+    if (!theme) return luaL_argerror(lua, 1, "invalid theme");
+    luaL_checktype(lua, 2, LUA_TTABLE);
+    const char *operation = luaL_checkstring(lua, 3);
+    const bool has_token = lua_toboolean(lua, 4);
+    luaL_checktype(lua, 5, LUA_TFUNCTION);
+    const bool adding = strcmp(operation, "add") == 0;
+    const bool remove = strcmp(operation, "delete") == 0;
+    const bool restore = strcmp(operation, "restore") == 0;
+    xui_win32_form_field fields[] = {
+        {.label = L"显示名称（可选）"},
+        {.label = L"服务地址"},
+        {.label = L"模型 ID"},
+        {.label = L"协议（留空自动识别）"},
+        {.label = has_token ? L"Token（留空保留现有凭据）" : L"Token（可选）"},
+        {.label = L"代理（留空继承，direct 直连）"},
+    };
+    const char *values[ARRAYSIZE(fields)];
+    for (size_t i = 0; i < ARRAYSIZE(fields); ++i) {
+        lua_rawgeti(lua, 2, (lua_Integer)i + 1);
+        values[i] = luaL_checkstring(lua, -1);
+    }
+    bool ready = true;
+    for (size_t i = 0; i < ARRAYSIZE(fields); ++i) {
+        fields[i].value = xui_utf8_to_utf16_alloc(values[i], strlen(values[i]));
+        fields[i].style = ES_AUTOHSCROLL | (i == 4 ? ES_PASSWORD : 0);
+        fields[i].height = 27;
+        ready = ready && fields[i].value;
+    }
+    HWND owner = GetActiveWindow();
+    model_form_context context = {lua, fields, ARRAYSIZE(fields)};
+    const xui_win32_form form = {
+        .title = adding ? L"新增模型" : L"编辑模型",
+        .fields = fields, .field_count = ARRAYSIZE(fields), .accept = L"保存", .cancel = L"取消",
+        .alternate = remove ? L"删除模型" : restore ? L"恢复配置" : NULL,
+        .preview = save_model_form, .context = &context,
+    };
+    const xui_win32_form_style style = {
+        theme->sidebar, theme->heading, theme->heading, theme->widgets.control.outline,
+        theme->widgets.tree.hover, theme->widgets.tree.selected, theme->widgets.tree.indicator,
+        {theme->sidebar, theme->field, theme->widgets.control.outline},
+    };
+    const INT_PTR result = ready ? xui_win32_form_show(owner, &form, &style) : -1;
+    const bool confirmed = result == IDRETRY &&
+        MessageBoxW(owner, remove ? L"删除此模型配置？" : L"恢复配置文件中的模型设置？",
+            L"模型设置", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+    for (size_t i = 0; i < ARRAYSIZE(fields); ++i) free((void *)fields[i].value);
+    if (result == -1) {
+        lua_pushnil(lua);
+        lua_pushliteral(lua, "无法打开模型编辑窗口。");
+        return 2;
+    }
+    if (confirmed) {
+        lua_pushstring(lua, operation);
+    } else if (result == IDOK) lua_pushliteral(lua, "saved");
+    else lua_pushnil(lua);
+    return 1;
+}
+
 int luaopen_codua_native_view(lua_State *lua)
 {
     luaL_requiref(lua, "xui", luaopen_xui, 0);
     lua_pop(lua, 1);
-    static const luaL_Reg methods[] = {{"open", open_layout_window}, {NULL, NULL}};
+    static const luaL_Reg methods[] = {{"open", open_layout_window}, {"edit_model", edit_model}, {NULL, NULL}};
     luaL_newlib(lua, methods);
     return 1;
 }

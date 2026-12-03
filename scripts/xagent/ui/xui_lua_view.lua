@@ -195,6 +195,17 @@ function View:show_conversation_actions()
     end
 end
 
+function View:update_models(result)
+    local profiles = {}
+    for i = 3, #result, 2 do
+        profiles[#profiles + 1] = {name = result[i], key = result[i + 1]}
+    end
+    self.profiles = profiles
+    self.profile = assert(tonumber(result[2]))
+    assert(self.model:set_items(profile_names(profiles), self.profile))
+    assert(self.model:set_enabled(not self.busy and #profiles > 0))
+end
+
 function View:set_busy(busy)
     if self.busy == busy then return end
     self.busy = busy
@@ -348,7 +359,8 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     view.reference = assert(window:find(ids.reference))
     view.history = assert(window:find('history'))
     if native_theme then
-        view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, set_native_theme, settings)
+        view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, set_native_theme, settings,
+            xui.edit_model)
     end
     if #profiles == 0 then assert(view.model:set_enabled(false)) end
     assert(window:set_shortcut('enter', {'primary'}, 'send_prompt', ids.composer))

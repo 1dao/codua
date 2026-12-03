@@ -12,6 +12,7 @@ local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
 local sidebar_width
 local menu_picks = {}
 local watch_file = dir .. '/watch-fixture.txt'
+local models_file = dir .. '/models.json'
 local watch_id
 
 return {
@@ -25,8 +26,37 @@ return {
             if name == 'XUI_SELF_TEST' then return '' end
             return get_config(name, ...)
         end
-        require('xagent.config').load_profiles = function()
-            return {{name = '离线模型', model = 'offline', api_key = 'fixture'}}
+        local config = require('xagent.config')
+        config.models_file = function() return models_file end
+        config.load_profiles = function()
+            local profiles = {{name = '离线模型', model = 'offline', api_key = 'fixture',
+                key = 'cfg', base_url = 'http://127.0.0.1:1/v1', api_format = 'openai'}}
+            for i, profile in ipairs(config.load_user_models()) do
+                profile.source, profile.json_index, profile.name_own = 'json', i, profile.name
+                profiles[#profiles + 1] = profile
+            end
+            return profiles
+        end
+        native_view.edit_model = function(theme, values, operation, has_token, save)
+            assert(theme == 'classic' and values[5] == '')
+            if phase == 'model_cancel' then
+                assert(operation == '' and values[3] == 'offline' and has_token)
+                return
+            elseif phase == 'model_add' then
+                assert(operation == 'add' and not has_token)
+                assert(save({'', 'https://', '', '', '', ''}))
+                assert(not save({'测试模型', ' http://127.0.0.1:1/v1 ', ' test-model ', '', 'fixture-key',
+                    'http://user:fixture-pass@localhost:8080'}))
+            elseif phase == 'model_edit' then
+                assert(operation == 'delete' and values[3] == 'test-model' and has_token)
+                assert(values[6] == 'http://user:***@localhost:8080')
+                values[1], values[3] = '改名', 'edited-model'
+                assert(not save(values))
+            else
+                assert(phase == 'model_delete' and operation == 'delete' and values[3] == 'edited-model')
+                return 'delete'
+            end
+            return 'saved'
         end
         require('xagent.mcp.bootstrap').bootstrap = function() return {} end
         require('xagent.core.loop').run = function(opts)
@@ -144,14 +174,25 @@ return {
             local x, _, width = window:find('conversation_content'):bounds()
             assert(x + width <= ix)
             send = {type = 'select', action = 'chat.inspector_select', node_id = '1'}
-            phase = 'model_detail'
-        elseif phase == 'model_detail' then
-            assert(window:get_edit_text('inspector_detail'):find('模型：offline', 1, true))
-            menu_picks = {{'inspector_action', 2, 1}}
+            phase = 'model_cancel'
+        elseif phase == 'model_cancel' then
+            assert(not fs.read_file(models_file))
             send = {type = 'click', action = 'chat.inspector_action'}
-            phase = 'model_back'
-        elseif phase == 'model_back' then
-            assert(window:find('inspector_description'):get_text() == '选择模型查看配置')
+            phase = 'model_add'
+        elseif phase == 'model_add' then
+            assert(models:get_value() == 2)
+            send = {type = 'select', action = 'chat.inspector_select', node_id = '2'}
+            phase = 'model_edit'
+        elseif phase == 'model_edit' then
+            local saved = assert(require('xagent.config').load_user_models()[1])
+            assert(saved.name == '改名' and saved.model == 'edited-model' and saved.api_key == 'fixture-key')
+            assert(saved.proxy_own == 'http://user:fixture-pass@localhost:8080')
+            assert(models:get_value() == 2)
+            send = {type = 'select', action = 'chat.inspector_select', node_id = '2'}
+            phase = 'model_delete'
+        elseif phase == 'model_delete' then
+            assert(#require('xagent.config').load_user_models() == 0 and models:get_value() == 1)
+            assert(window:find('inspector_description'):get_text() == '选择模型进行编辑')
             send = {type = 'click', action = 'chat.inspector_close'}
             phase = 'close_inspector'
         elseif phase == 'close_inspector' then
@@ -212,6 +253,7 @@ return {
     __uninit = function()
         if app then app.__uninit() end
         os.remove(watch_file)
+        os.remove(models_file)
         for _, item in ipairs(sessions.list(dir)) do os.remove(item.path) end
         os.remove(dir)
     end,
