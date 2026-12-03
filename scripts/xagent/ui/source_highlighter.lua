@@ -200,11 +200,19 @@ function M.tokenize(s, lang, depth)
         elseif eq then emit(through(']' .. eq .. ']', i + 2 + #eq), 'string')
         elseif lang.markup and starts('<!--') then emit(through('-->', i + 4), 'comment')
         elseif lang.block and starts('/*') then emit(through('*/', i + 2), 'comment')
-        elseif lang.line and starts(lang.line) then emit((s:find('\n', i, true) or n + 1) - 1, 'comment')
-        elseif lang.batch and line_start and (rest:lower():match('^%s*@?rem%s') or rest:match('^%s*::')) then
-            emit((s:find('\n', i, true) or n + 1) - 1, 'comment')
+        elseif lang.line and starts(lang.line) then emit(math.max(i, (s:find('\n', i, true) or n + 1) - 1), 'comment')
+        -- `%s*` would span newlines: at a blank line's '\n' (line_start true) it
+        -- could match the NEXT line's `rem`, while find('\n', i) == i, so emit(i-1)
+        -- left i unchanged -> infinite loop + unbounded token growth. Restrict the
+        -- indent to spaces/tabs, skip '\n' itself, and guarantee forward progress.
+        elseif lang.batch and line_start and c ~= '\n'
+            and (rest:lower():match('^[ \t]*@?rem[ \t]') or rest:match('^[ \t]*::')) then
+            emit(math.max(i, (s:find('\n', i, true) or n + 1) - 1), 'comment')
         elseif lang.preprocessor and c == '#' and blank then
-            emit(i + #(rest:match('^#%s*[%w_]+') or '#') - 1, 'preprocessor')
+            -- `[ \t]*` not `%s*`: a lone '#' must not swallow the next line's
+            -- word into one multi-line token (same newline-spanning family as
+            -- the batch rem fix; progress was already safe here).
+            emit(i + #(rest:match('^#[ \t]*[%w_]+') or '#') - 1, 'preprocessor')
         elseif lang.markup and c == '<' then
             in_tag = true
             script = lower and lower:match('^<script[%s>]', i) ~= nil
@@ -235,8 +243,8 @@ function M.tokenize(s, lang, depth)
         elseif lang.batch and (c == '%' or c == '!') then
             local var = rest:match('^%%[^%%\n]+%%') or rest:match('^![^!\n]+!') or rest:match('^%%[%w*]') or c
             emit(i + #var - 1, 'constant')
-        elseif lang.markdown and line_start and rest:match('^%s*[#>%-*]') then
-            emit((s:find('\n', i, true) or n + 1) - 1, 'keyword')
+        elseif lang.markdown and line_start and c ~= '\n' and rest:match('^[ \t]*[#>%-*]') then
+            emit(math.max(i, (s:find('\n', i, true) or n + 1) - 1), 'keyword')
         elseif c:match('%d') and not s:sub(i - 1, i - 1):match('[%w_]') then
             local num = rest:match('^0[xX][%da-fA-F_]+') or rest:match('^%d[%d_]*%.?[%d_]*[eE][%+%-]?%d+') or rest:match('^%d[%d_]*%.?[%d_]*')
             emit(i + #num - 1, 'number')
