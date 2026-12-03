@@ -469,7 +469,13 @@ local function on_event(tab, ev)
             tostring(ev.from or '?'), tostring(ev.to or '?'))
     elseif ev.type == 'done' then
         flush_tail(tab); clear_thinking(tab); tab.busy = false
-        tab.status = ev.stop_reason == 'cancelled' and '已停止' or '完成'
+        tab.status = ev.stop_reason == 'cancelled' and '已停止'
+            or ev.stop_reason == 'max_turns' and '达到回合上限' or '完成'
+        -- The loop's safety cap cut the turn off mid-task; say so explicitly,
+        -- otherwise a silent stop looks like the app exited on its own.
+        if ev.stop_reason == 'max_turns' then
+            add(tab, 'system', '⚠ 已达单回合工具调用上限，本回合提前结束（不是退出）。发送“继续”可接着完成。')
+        end
         -- This turn's totals over every request it made (tool round-trips too);
         -- the header shows them next to the status until the next turn ends.
         if ev.usage and tokens.total_input_tokens(ev.usage) > 0 then
@@ -3003,7 +3009,13 @@ local function __init()
 
     -- Borderless (custom title bar in the header) when this raygui build can
     -- move/resize/minimize the window; otherwise keep the OS frame.
-    S.frameless = (raygui.mouse_screen and raygui.set_window_pos and raygui.minimize_window) and true or false
+    -- The GLFW borderless (WS_POPUP) window breaks Chinese IME commit delivery
+    -- (iFlytek/TSF): committed text never reaches GetCharPressed, so typing
+    -- shows nothing while English works. XAGENT_DECORATED=1 forces the OS frame
+    -- back as a workaround until IME is handled in borderless mode.
+    local force_decorated = os.getenv('XAGENT_DECORATED') == '1'
+    S.frameless = (not force_decorated)
+        and (raygui.mouse_screen and raygui.set_window_pos and raygui.minimize_window) and true or false
     raygui.init(960, 700, 'xagent', {
         undecorated = S.frameless,
         desktop_maximize = IS_WIN and S.frameless,
@@ -3134,6 +3146,15 @@ local function __update()
         lx = SIDEBAR_W
         raygui.draw_rectangle(0, TOP, SIDEBAR_W, H - TOP, sb[1], sb[2], sb[3], sb[4])
         draw_history_sidebar(0, H, tab)
+    else
+        -- The search/rename boxes keep their edit flag in S. While the sidebar
+        -- is hidden (window narrower than the threshold) they aren't drawn, so
+        -- they never see the outside click that would unfocus them. Coming back
+        -- still focused, they'd swallow every keystroke before the composer runs
+        -- (the sidebar draws first) -- typing would show nothing in the input
+        -- box. Drop their focus whenever the sidebar isn't on screen.
+        S.history_query_edit = false
+        S.rename_edit = false
     end
     if show_panel then
         local x0 = W - SIDEBAR_W
