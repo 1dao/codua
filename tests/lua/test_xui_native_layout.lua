@@ -9,6 +9,7 @@ local partial, final = '已显示的片段', '完整回复'
 local app, window, turn, send, activity, button, models
 local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
 local sidebar_width
+local menu_picks = {}
 
 return {
     __tick_ms = 16,
@@ -38,8 +39,15 @@ return {
         end
         local open = native_view.open
         native_view.open = function(theme)
-            window = assert(open(theme))
+            local set_theme
+            window, set_theme = open(theme)
+            assert(window, set_theme)
             return setmetatable({
+                popup_menu_at = function(_, items, anchor, alignment)
+                    local pick = assert(table.remove(menu_picks, 1))
+                    assert(anchor == pick[1] and alignment == 'right' and #items == pick[2])
+                    return pick[3]
+                end,
                 poll_event = function()
                     local event = send
                     send = nil
@@ -47,7 +55,7 @@ return {
                 end,
             }, {__index = function(_, key)
                 return function(_, ...) return window[key](window, ...) end
-            end})
+            end}), set_theme
         end
         app = dofile('scripts/xagent/xui.lua')
         app.__init()
@@ -124,6 +132,54 @@ return {
             phase = 'unfiltered'
         elseif phase == 'unfiltered' then
             assert(window:find('history'):get_selection())
+            menu_picks = {{'main_menu', 5, 2}}
+            send = {type = 'click', action = 'chat.main_menu'}
+            phase = 'models'
+        elseif phase == 'models' then
+            assert(window:find('inspector_title'):get_text() == '模型设置')
+            local ix = window:find('inspector'):bounds()
+            local x, _, width = window:find('conversation_content'):bounds()
+            assert(x + width <= ix)
+            send = {type = 'select', action = 'chat.inspector_select', node_id = '1'}
+            phase = 'model_detail'
+        elseif phase == 'model_detail' then
+            assert(window:get_edit_text('inspector_detail'):find('模型：offline', 1, true))
+            menu_picks = {{'inspector_action', 2, 1}}
+            send = {type = 'click', action = 'chat.inspector_action'}
+            phase = 'model_back'
+        elseif phase == 'model_back' then
+            assert(window:find('inspector_description'):get_text() == '选择模型查看配置')
+            send = {type = 'click', action = 'chat.inspector_close'}
+            phase = 'close_inspector'
+        elseif phase == 'close_inspector' then
+            local ix = window:find('inspector'):bounds()
+            local x, _, width = window:find('conversation_content'):bounds()
+            assert(x + width > ix)
+            menu_picks = {{'main_menu', 5, 5}, {'main_menu', 3, 1}}
+            send = {type = 'click', action = 'chat.main_menu'}
+            phase = 'theme'
+        elseif phase == 'theme' then
+            assert(window:get_theme().control.outline == '#42546DFF')
+            menu_picks = {{'actions', 3, 2}}
+            send = {type = 'click', action = 'chat.actions'}
+            phase = 'rename'
+        elseif phase == 'rename' then
+            assert(window:find('rename'):has_focus())
+            assert(window:set_edit_text('rename', '测试菜单重命名'))
+            send = {type = 'click', action = 'chat.rename_save'}
+            phase = 'pin'
+        elseif phase == 'pin' then
+            assert(sessions.list(dir)[1].title == '测试菜单重命名')
+            menu_picks = {{'actions', 3, 1}}
+            send = {type = 'click', action = 'chat.actions'}
+            phase = 'delete'
+        elseif phase == 'delete' then
+            assert(sessions.list(dir)[1].pinned)
+            menu_picks = {{'actions', 3, 3}, {'actions', 2, 2}}
+            send = {type = 'click', action = 'chat.actions'}
+            phase = 'deleted'
+        elseif phase == 'deleted' then
+            assert(#sessions.list(dir) == 0 and #menu_picks == 0)
             print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end

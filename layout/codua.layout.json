@@ -83,13 +83,15 @@
             }
           ]
         },
-        {"type": "panel", "id": "inspector", "right": 0, "top": 78, "bottom": 0, "width": 274,
+        {"type": "panel", "id": "inspector", "right": 0, "top": 0, "bottom": 0, "width": 274,
           "children": [
             {"type": "label", "id": "inspector_title", "left": 12, "top": 6, "width": 148, "height": 28},
             {"type": "button", "id": "inspector_action", "right": 44, "top": 6, "width": 48, "height": 28, "text": "查看", "radius": 6, "on_click": "chat.inspector_action"},
             {"type": "button", "id": "inspector_close", "right": 12, "top": 6, "width": 28, "height": 28, "text": "×", "radius": 6, "on_click": "chat.inspector_close"},
             {"type": "label", "id": "inspector_description", "left": 12, "right": 12, "top": 38, "height": 24},
-            {"type": "tree", "id": "inspector_tree", "left": 8, "right": 8, "top": 70, "bottom": 8}
+            {"type": "tree", "id": "inspector_tree", "left": 8, "right": 8, "top": 70, "bottom": 8,
+             "on_select": "chat.inspector_select"},
+            {"type": "edit", "id": "inspector_detail", "left": 8, "right": 8, "top": 70, "bottom": 8, "mode": "read_only"}
           ]
         }
       ]

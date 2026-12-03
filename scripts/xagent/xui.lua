@@ -339,8 +339,10 @@ local function init()
 
     if use_lua then
         local theme = use_layout and xutils.get_config('XUI_THEME')
+        local settings = use_layout and require('xagent.ui.xui_settings')
         local view = require('xagent.ui.xui_lua_view').open(xui, items, profiles, session_token, window.test,
-            use_layout and (theme and theme ~= '' and theme or 'classic') or nil)
+            use_layout and (theme and theme ~= '' and theme or 'classic') or nil,
+            settings and function(fields) return settings.request(window, fields) end)
         window.ui = view
         window.reply = function(_, item, current, state)
             return view:receive(item, current, state, state.history and session.list(dir))

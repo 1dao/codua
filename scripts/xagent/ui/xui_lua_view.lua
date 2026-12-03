@@ -112,6 +112,9 @@ function View:sync_history_selection()
     local item = self.history_items[self.token]
     local selected = item and (not self.native_layout or self.history_visible[self.token]) and self.token or nil
     if self.history:get_selection() ~= selected then assert(self.history:set_selection(selected)) end
+    if self.native_layout then
+        assert(self.window:find('actions'):set_enabled(item ~= nil and not self.busy))
+    end
     if not self.history_actions then return end
     local enabled = item ~= nil and not self.busy
     if self.history_actions:is_enabled() ~= enabled then assert(self.history_actions:set_enabled(enabled)) end
@@ -122,6 +125,24 @@ function View:show_history_prompt(action)
     self.history_prompt = action
     local opening = action ~= nil
     local renaming = action == 'rename'
+    if self.native_layout then
+        for _, id in ipairs({'rename', 'rename_save', 'rename_cancel'}) do
+            assert(self.window:find(id):set_visible(opening))
+        end
+        assert(self.window:find('activity'):set_visible(not opening))
+        assert(self.window:find('actions'):set_visible(not opening))
+        assert(self.window:set_shortcut('escape', {}, opening and 'history_cancel' or nil))
+        if opening then
+            self.rename_title = assert(self.window:find('heading'):get_text())
+            assert(self.history_edit:set_text(text.valid_utf8(self.history_items[self.token].title or ''):gsub('[%z\r\n]', ' ')))
+            self.history_edit:focus()
+        else
+            if self.rename_title then assert(self.window:set_text('heading', self.rename_title)) end
+            self.rename_title = nil
+            self.composer:focus()
+        end
+        return
+    end
     assert(self.history:set_visible(not opening))
     assert(self.history_actions:set_visible(not opening))
     assert(self.history_form:set_visible(opening))
@@ -148,16 +169,29 @@ function View:handle_history_prompt(event)
     if event.action == 'history_cancel' then
         self:show_history_prompt(nil)
     elseif event.action == 'history_confirm' or (self.history_prompt == 'rename' and
-        event.type == 'submit' and event.id == 'history_edit') then
+        event.type == 'submit' and event.id == (self.native_layout and 'rename' or 'history_edit')) then
         local action = self.history_prompt
         local value = action == 'rename' and (event.text or assert(self.history_edit:get_text())) or ''
         if action == 'rename' and not value:find('%S') then
-            assert(self.window:set_text('history_question', '请输入会话名称'))
+            assert(self.window:set_text(self.native_layout and 'heading' or 'history_question', '请输入会话名称'))
             self.history_edit:focus()
             return
         end
         self:show_history_prompt(nil)
         self.request = {self.token, action, self.profile, value}
+    end
+end
+
+function View:show_conversation_actions()
+    local item = self.history_items[self.token]
+    if not item then return end
+    local choice = self.window:popup_menu_at({item.pinned and '取消置顶' or '置顶', '重命名', '删除'}, 'actions', 'right')
+    if choice == 1 then
+        self.request = {self.token, 'pin', self.profile, ''}
+    elseif choice == 2 then
+        self:show_history_prompt('rename')
+    elseif choice == 3 and self.window:popup_menu_at({'取消', '确认删除会话'}, 'actions', 'right') == 2 then
+        self.request = {self.token, 'delete', self.profile, ''}
     end
 end
 
@@ -229,6 +263,7 @@ function View:show_transcript_menu(point)
 end
 
 function View:layout_welcome()
+    if self.native_menu then self.native_menu:reflow() end
     local _, content_y, width = self.content:bounds()
     local _, composer_y = self.composer_panel:bounds()
     local space = composer_y - content_y
@@ -263,9 +298,11 @@ function View:insert_starter(action)
     end
 end
 
-function M.open(xui, items, profiles, session_token, self_test, native_theme)
-    local window
-    if native_theme then window = assert(xui.open(native_theme))
+function M.open(xui, items, profiles, session_token, self_test, native_theme, settings)
+    local window, set_native_theme
+    if native_theme then
+        window, set_native_theme = xui.open(native_theme)
+        assert(window, set_native_theme)
     else window = assert(xui.open(940, 650, 'Codua · Lua UI')) end
     local ids = native_theme and native_ids or lua_ids
     local view = setmetatable({window = window, profiles = profiles, profile = 1, busy = false,
@@ -293,6 +330,7 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme)
         view.welcome = assert(window:find('welcome'))
         view.welcome_actions = assert(window:find('welcome_actions'))
         view.content = assert(window:find('conversation_content'))
+        view.history_edit = assert(window:find('rename'))
         view.composer_panel = assert(window:find('composer'))
         view.header = assert(window:find('conversation_header'))
         view.empty = true
@@ -309,6 +347,9 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme)
     assert(view.model:set_items(profile_names(profiles), 1))
     view.reference = assert(window:find(ids.reference))
     view.history = assert(window:find('history'))
+    if native_theme then
+        view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, set_native_theme, settings)
+    end
     if #profiles == 0 then assert(view.model:set_enabled(false)) end
     assert(window:set_shortcut('enter', {'primary'}, 'send_prompt', ids.composer))
     if native_theme then view:layout_welcome()
@@ -337,7 +378,11 @@ function View:step()
     while true do
         local event = self.window:poll_event()
         if not event then break end
-        if self.native_layout then event.action = native_actions[event.action] or event.action end
+        if self.native_layout then
+            event.action = native_actions[event.action] or event.action
+            if event.action == 'chat.rename_save' then event.action = 'history_confirm' end
+            if event.action == 'chat.rename_cancel' then event.action = 'history_cancel' end
+        end
         if self.native_layout and event.type == 'click' and
             (event.action == 'chat.show_sidebar' or event.action == 'chat.collapse_sidebar') then
             local collapsed = event.action == 'chat.collapse_sidebar' or not self.history_collapsed
@@ -347,6 +392,8 @@ function View:step()
             if event.action == 'chat.collapse_sidebar' then assert(self.window:find('show_sidebar'):focus()) end
         elseif self.history_prompt then
             self:handle_history_prompt(event)
+        elseif self.native_menu and self.native_menu:handle(event) then
+            self:layout_welcome()
         elseif event.type == 'context_menu' and not self.native_layout then
             self:show_transcript_menu(event)
         elseif event.action == 'send' and self.busy then
@@ -371,6 +418,8 @@ function View:step()
                 self.request = {self.token, 'pin', self.profile, ''}
             elseif event.action == 'reference' then
                 self:choose_reference()
+            elseif self.native_layout and event.action == 'chat.actions' then
+                self:show_conversation_actions()
             elseif event.action == 'send' or event.action == 'send_prompt' then
                 if event.action == 'send' then self.composer:focus() end
                 local prompt = assert(self.composer:get_text())
@@ -477,7 +526,14 @@ function View:receive(item, current, state, items)
     if items then self:refresh_history(items) end
     local previous_token = self.token
     self.token = state.resolved or self.token
-    if current and current.cwd then self.workspace = current.cwd end
+    if current and current.cwd and current.cwd ~= self.workspace then
+        self.workspace = current.cwd
+        if self.native_menu then
+            assert(self.window:set_text('workspace', text.valid_utf8(pathutil.basename(self.workspace))))
+            self.native_menu.directory = nil
+            if self.native_menu.page == 1 then self.native_menu:show(1) end
+        end
+    end
     if items or self.token ~= previous_token then self:sync_history_selection() end
     local streaming = state.kind == 'stream'
     if (streaming or state.kind == 'sent') and not self.sent then

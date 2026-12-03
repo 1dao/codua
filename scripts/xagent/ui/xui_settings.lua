@@ -88,10 +88,14 @@ local function dispatch(fields, state)
     return models(fields, state)
 end
 
+function M.request(state, fields)
+    local ok, result = pcall(dispatch, fields, state)
+    return ok and result or {'error', '无法处理 xui 设置请求。'}
+end
+
 function M.handle(state, body)
     if #body > limit then return encode({'error', 'xui 设置请求过大。'}) end
-    local ok, response = pcall(dispatch, decode(body), state)
-    return encode(ok and response or {'error', '无法处理 xui 设置请求。'})
+    return encode(M.request(state, decode(body)))
 end
 
 return M

@@ -86,6 +86,7 @@ static bool apply_theme(xui_window *window, const codua_theme *theme)
         {"caption", theme->heading}, {"heading", theme->heading}, {"welcome_title", theme->heading},
         {"welcome_hint", theme->secondary}, {"composer_hint", theme->secondary}, {"composer_mode", theme->heading},
         {"activity", theme->secondary}, {"readiness", theme->secondary},
+        {"inspector_title", theme->heading}, {"inspector_description", theme->secondary},
     };
     for (size_t i = 0; i < sizeof(colors) / sizeof(*colors); ++i) {
         if (!xui_window_set_color(window, xui_window_find(window, colors[i].id), colors[i].color)) return false;
@@ -120,6 +121,7 @@ static bool apply_theme(xui_window *window, const codua_theme *theme)
         xui_window_set_color(window, XUI_ROOT, theme->background) &&
         xui_window_set_edit_colors(window, xui_window_find_slot(window, "editor"), theme->field, theme->heading) &&
         xui_window_set_edit_colors(window, xui_window_find_slot(window, "search"), theme->field, theme->heading) &&
+        xui_window_set_edit_colors(window, xui_window_find_slot(window, "inspector_detail"), theme->field, theme->heading) &&
         xui_window_set_edit_colors(window, xui_window_find_slot(window, "rename"), theme->field, theme->heading);
 }
 
@@ -186,6 +188,15 @@ int codua_layout_preview(int argc, char **argv)
     return ok ? 0 : 1;
 }
 
+static int set_layout_theme(lua_State *lua)
+{
+    xui_window **handle = lua_touserdata(lua, lua_upvalueindex(1));
+    const codua_theme *theme = codua_theme_find(luaL_checkstring(lua, 1));
+    if (!theme) return luaL_argerror(lua, 1, "expected classic, light, or dark");
+    lua_pushboolean(lua, !xui_window_closed(*handle) && apply_theme(*handle, theme));
+    return 1;
+}
+
 static int open_layout_window(lua_State *lua)
 {
     const char *theme_name = luaL_optstring(lua, 1, "classic");
@@ -201,7 +212,9 @@ static int open_layout_window(lua_State *lua)
         lua_pushstring(lua, *error ? error : "Could not initialize the Codua native UI");
         return 2;
     }
-    return 1;
+    lua_pushvalue(lua, -1);
+    lua_pushcclosure(lua, set_layout_theme, 1);
+    return 2;
 }
 
 int luaopen_codua_native_view(lua_State *lua)

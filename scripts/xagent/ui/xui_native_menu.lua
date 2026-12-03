@@ -1,0 +1,176 @@
+local xutils = require('xutils')
+local text = dofile('scripts/core/share/xtext.lua')
+local path = dofile('scripts/core/share/xpath.lua')
+
+local M = {}
+local Menu = {}
+Menu.__index = Menu
+
+local pages = {'工作区文件', '模型设置', '工具与 MCP', 'API 请求记录', '外观设置'}
+local catalogs = {'models', 'tools', 'logs'}
+local themes = {{'dark', '深色'}, {'light', '浅色'}, {'classic', '经典浅色'}}
+
+local function clean(value)
+    return text.valid_utf8(tostring(value or '')):gsub('%z', '�')
+end
+
+function M.new(view, theme, apply_theme, settings)
+    local window = view.window
+    local conversation = assert(window:find('conversation'))
+    local x, y, width, height = conversation:bounds()
+    local cx, cy, cw, ch = view.content:bounds()
+    return setmetatable({view = view, window = window, theme = theme, apply_theme = apply_theme,
+        request = settings, panel = assert(window:find('inspector')), tree = assert(window:find('inspector_tree')),
+        detail_edit = assert(window:find('inspector_detail')),
+        conversation = conversation, left = cx - x, top = cy - y, right = x + width - cx - cw,
+        bottom = y + height - cy - ch}, Menu)
+end
+
+function Menu:reflow()
+    if not self.page and not self.inset then return end
+    local _, _, width, height = self.conversation:bounds()
+    local _, _, panel_width = self.panel:bounds()
+    local inset = self.page and panel_width or 0
+    if width == self.width and height == self.height and inset == self.inset then return end
+    self.width, self.height, self.inset = width, height, inset
+    assert(self.view.content:set_bounds(self.left, self.top,
+        math.max(0, width - self.left - self.right - inset), math.max(0, height - self.top - self.bottom)))
+end
+
+function Menu:show(page)
+    self.page, self.detail, self.entries = page, nil, {}
+    local window = self.window
+    assert(self.panel:set_visible(page ~= nil))
+    if not page then return end
+    assert(self.detail_edit:set_visible(false))
+    assert(self.tree:set_visible(true))
+    local rows, description = {}, ''
+    local function add(label, entry)
+        local id = tostring(#rows + 1)
+        rows[#rows + 1] = {id = id, label = clean(label):gsub('[\r\n]', ' ')}
+        self.entries[id] = entry
+    end
+    if page == 1 then
+        local directory = self.directory or self.view.workspace
+        description = directory
+        if directory ~= self.view.workspace then add('..', {directory = path.dirname(directory)}) end
+        local entries = xutils.list_dir(directory)
+        if not entries then description = '无法读取目录。' end
+        table.sort(entries or {}, function(a, b)
+            if a.dir ~= b.dir then return a.dir end
+            return a.name:lower() < b.name:lower()
+        end)
+        for _, entry in ipairs(entries or {}) do
+            if entry.name ~= '.' and entry.name ~= '..' then
+                local target = directory .. '/' .. entry.name
+                add(entry.name .. (entry.dir and '/' or ''), entry.dir and {directory = target} or {file = target})
+            end
+        end
+    else
+        local result = self.request({catalogs[page - 1]})
+        if result[1] ~= 'ok' then description = result[2]
+        elseif page == 2 then
+            description = '选择模型查看配置'
+            for i = 3, #result, 2 do add(result[i], {'model-read', result[i + 1]}) end
+        elseif page == 3 then
+            description = result[2] == 'connecting' and '正在连接 MCP…' or '选择条目查看详情'
+            for i = 3, #result, 3 do
+                local kind, name, label = result[i], result[i + 1], result[i + 2]
+                add(kind == 'builtin' and name or label, kind == 'mcp' and {'mcp-read', name} or {text = label})
+            end
+        else
+            description = result[2] == 'pending' and '有请求进行中' or '选择请求查看详情'
+            for i = 3, #result, 2 do add(result[i + 1], {'log-read', result[i]}) end
+        end
+    end
+    assert(window:set_text('inspector_title', pages[page]))
+    assert(window:set_text('inspector_description', clean(description)))
+    assert(window:set_text('inspector_action', '选项'))
+    assert(self.tree:set_nodes(rows))
+end
+
+function Menu:select(id)
+    local entry = self.entries[id]
+    if not entry then return end
+    if entry.directory then
+        self.directory = entry.directory
+        self:show(1)
+        return
+    end
+    local detail = entry.file or entry.text
+    if entry[1] then
+        local reply = self.request(entry)
+        if reply[1] ~= 'ok' then detail = reply[2]
+        elseif entry[1] == 'model-read' then
+            detail = table.concat({reply[2], reply[3], '模型：' .. reply[4],
+                '协议：' .. reply[5], '来源：' .. reply[8], reply[11] == '1' and '已配置凭据' or '未配置凭据'}, '\n')
+        elseif entry[1] == 'mcp-read' then
+            detail = table.concat({reply[2], reply[3], reply[4], reply[6]}, '\n')
+        else
+            detail = table.concat({reply[2], '请求', reply[3], '响应', reply[4]}, '\n\n')
+        end
+    end
+    self.detail, self.entries = clean(detail), {}
+    assert(self.window:set_text('inspector_description', '详情'))
+    assert(self.tree:set_visible(false))
+    assert(self.detail_edit:set_text(self.detail))
+    assert(self.detail_edit:set_visible(true))
+    self.detail_edit:focus()
+    self.detail_edit:set_edit_selection(0)
+end
+
+function Menu:pick_workspace()
+    if self.view.busy or self.view.request then return end
+    local directory = self.window:select_folder({title = '选择工作区', directory = self.view.workspace})
+    if directory then
+        self.directory = nil
+        self.view.request = {self.view.token, 'workspace', self.view.profile, directory}
+    end
+end
+
+function Menu:handle(event)
+    local action = event.action
+    local window = self.window
+    if action == 'chat.main_menu' then
+        local choice = window:popup_menu_at(pages, 'main_menu', 'right')
+        if choice == #pages then
+            local items = {}
+            for i, theme in ipairs(themes) do items[i] = {label = theme[2], checked = self.theme == theme[1]} end
+            local index = window:popup_menu_at(items, 'main_menu', 'right')
+            if index then
+                self.theme = themes[index][1]
+                assert(self.apply_theme(self.theme))
+            end
+        elseif choice then
+            self.directory = nil
+            self:show(choice)
+        end
+    elseif action == 'chat.workspace.pick' then
+        self:pick_workspace()
+    elseif action == 'chat.inspector_close' then
+        self:show(nil)
+    elseif action == 'chat.inspector_select' and self.page then
+        self:select(event.node_id)
+    elseif action == 'chat.inspector_action' and self.page then
+        local items = self.detail and {'返回列表', '复制详情'} or {'刷新'}
+        if not self.detail and self.page == 4 then items[2] = '清空记录' end
+        if not self.detail and self.page == 3 then items[2] = '重新加载 MCP' end
+        local choice = window:popup_menu_at(items, 'inspector_action', 'right')
+        if choice == 1 then self:show(self.page)
+        elseif choice == 2 and self.detail then window:set_clipboard(self.detail)
+        elseif choice == 2 and self.page == 3 then
+            local result = self.request({'mcp-reload', '', '', '', '', '', '', tostring(self.view.profile)})
+            if result[1] == 'ok' then self:show(3)
+            else assert(window:set_text('inspector_description', result[2])) end
+        elseif choice == 2 and self.page == 4 and
+            window:popup_menu_at({'取消', '确认清空记录'}, 'inspector_action', 'right') == 2 then
+            self.request({'log-clear'})
+            self:show(4)
+        end
+    else
+        return false
+    end
+    return true
+end
+
+return M
