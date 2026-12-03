@@ -2,6 +2,7 @@
 #include "3rd/minilua.h"
 
 #ifdef CODUA_LAYOUT_UI
+#include "win32.h"
 int luaopen_codua_native_view(lua_State *lua);
 int codua_layout_preview(int argc, char **argv);
 #else
@@ -51,7 +52,10 @@ int main(int argc, char **argv)
 #ifdef CODUA_LAYOUT_UI
     char theme[24] = {0};
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--self-test") == 0) return codua_layout_preview(argc, argv);
+        if (strcmp(argv[i], "--self-test") == 0) {
+            xui_win32_enable_thread_message_pump();
+            return codua_layout_preview(argc, argv);
+        }
         if (strncmp(argv[i], "--theme=", 8) == 0) {
             const char *name = argv[i] + 8;
             if (strcmp(name, "classic") && strcmp(name, "light") && strcmp(name, "dark")) {
@@ -76,6 +80,7 @@ int main(int argc, char **argv)
     }
 #ifdef CODUA_LAYOUT_UI
     if (*theme) args[count++] = theme;
+    xui_win32_enable_thread_message_pump();
 #endif
     const int result = run_xnet(count, args);
     free(args);

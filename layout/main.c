@@ -178,7 +178,16 @@ int codua_layout_preview(int argc, char **argv)
     xui_window *window = xui_window_open(940, 650, "Codua");
     bool ok = window && load_view(window, error, sizeof(error)) && apply_theme(window, theme);
     if (ok && self_test) {
-        ok = xui_window_step(window, 0, error, sizeof(error)) && check_view(window, theme);
+        // Like input-method helper windows, this window is outside the host tree.
+        HWND helper = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+        ok = helper && PostMessageW(helper, WM_CLOSE, 0, 0) &&
+            xui_window_step(window, 0, error, sizeof(error));
+        if (helper && IsWindow(helper)) {
+            DestroyWindow(helper);
+            snprintf(error, sizeof(error), "Native message pump skipped a helper window");
+            ok = false;
+        }
+        ok = ok && check_view(window, theme);
         if (ok) puts("PASS Codua native UI");
     }
     while (ok && !self_test && !xui_window_closed(window)) {
