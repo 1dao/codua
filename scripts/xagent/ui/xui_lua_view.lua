@@ -488,9 +488,9 @@ local roles = { assistant = 'codua', system = '系统' }
 
 local palettes = {
     light = {accent = '#126F64', command = '#007A84', output = '#617478', code = '#EEF3F2',
-        table_header = '#EFF7F4', syntax = {238, 243, 242}},
+        table_header = '#EFF7F4', table_border = '#D7E0DE', syntax = {238, 243, 242}},
     dark = {accent = '#7ED4C4', command = '#80DDE5', output = '#AABCC1', code = '#202E36',
-        table_header = '#263A40', syntax = {32, 46, 54}},
+        table_header = '#263A40', table_border = '#46595D', syntax = {32, 46, 54}},
 }
 
 local function append_message(rows, key, role, blocks, palette)
@@ -516,6 +516,8 @@ local function append_message(rows, key, role, blocks, palette)
             foreground = role == 'tool' and palette.command or role == 'tool_result' and not code and palette.output or nil,
             background = code and palette.code or block.table_header and palette.table_header or nil,
             caption = code and palette.accent or nil,
+            table_columns = block.table_columns,
+            table_border = block.table_columns and palette.table_border or nil,
             colors = #colors > 0 and colors or nil,
         }
     end

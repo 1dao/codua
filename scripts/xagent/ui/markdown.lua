@@ -116,7 +116,7 @@ local function styled(s, color)
     return { text = table.concat(parts), color = color, bold_spans = spans, syntax = syntax }
 end
 
-local function classify(line, P)
+local function classify(line, P, keep_code_blocks)
     if line == '' then return { text = '', color = P.text } end
 
     local hashes, htext = line:match('^(#+)%s+(.*)$')
@@ -140,14 +140,24 @@ local function classify(line, P)
     local ind2, num, rest2 = line:match('^(%s*)(%d+[%.%)])%s+(.*)$')
     if rest2 then return styled(ind2 .. num .. ' ' .. rest2, P.bullet) end
 
-    if line:match('^%s*|.*|%s*$') then
+    if line:match('^%s*|.*|%s*$') or keep_code_blocks and line:find('|', 1, true) then
         local cells, separator = {}, true
-        local body = line:match('^%s*|(.*)|%s*$')
-        for cell in (body .. '|'):gmatch('(.-)|') do
-            cells[#cells + 1] = strip_inline(cell:match('^%s*(.-)%s*$'))
-            if not cell:match('^%s*:?-+:?%s*$') then separator = false end
+        local body = line:match('^%s*(.-)%s*$'):gsub('^|', ''):gsub('|$', '')
+        local start = 1
+        for index in (body .. '|'):gmatch('()|') do
+            if index > #body or body:sub(index - 1, index - 1) ~= '\\' then
+                local cell = body:sub(start, index - 1):gsub('\\|', '|')
+                start = index + 1
+                cells[#cells + 1] = strip_inline(cell:match('^%s*(.-)%s*$'))
+                if not cell:match('^%s*:?-+:?%s*$') then separator = false end
+            end
         end
-        return { text = line, color = P.table, cells = cells, separator = separator }
+        if not keep_code_blocks then
+            return { text = line, color = P.table, cells = cells, separator = separator }
+        end
+        local row = styled(line, P.text)
+        row.cells, row.separator = cells, separator
+        return row
     end
 
     return styled(line, P.text)
@@ -172,7 +182,7 @@ local function render_rows(text, keep_code_blocks)
             if keep_code_blocks then block.lines[#block.lines + 1] = line
             else out[#out + 1] = code_row(block, line) end
         else
-            out[#out + 1] = classify(line, P)
+            out[#out + 1] = classify(line, P, keep_code_blocks)
         end
     end
     if not keep_code_blocks then return highlight(out) end

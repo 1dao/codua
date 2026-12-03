@@ -64,7 +64,8 @@ return {
             opts.messages[#opts.messages + 1] = response
             opts.on_event({type = 'assistant', message = response})
             opts.on_event({type = 'tool_result', id = 'docs', result = {content =
-                'Fetched https://example.test/docs (HTTP 200, 42 bytes)\n\n# 快速开始\n[文档](https://example.test/docs)'}})
+                'Fetched https://example.test/docs (HTTP 200, 42 bytes)\n\n# 快速开始\n[文档](https://example.test/docs)'
+                .. '\n\n| 标题 | 文件 ID |\n| --- | --- |\n| 测试 | abc |'}})
             return {stop_reason = 'end_turn', usage = {}}
         end
         local open = xui.open
@@ -196,6 +197,9 @@ return {
             assert(find_row(function(row) return row.kind == 'heading' and row.label == '快速开始' end))
             local link = assert(find_row(function(row) return row.label == '文档' end))
             assert(link.colors[1][3] == '#007A84')
+            local table_header = assert(find_row(function(row) return row.label == '标题\t文件 ID' end))
+            assert(table_header.table_columns == 2 and table_header.background == '#EFF7F4')
+            assert(find_row(function(row) return row.label == '测试\tabc' and row.table_columns == 2 end))
             assert(native:find('history_actions'):is_enabled())
             assert(native:find('history'):get_selection())
             click('rename')

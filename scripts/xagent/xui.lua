@@ -75,11 +75,16 @@ local function markdown_preview(value)
     local lines = {}
     for _, block in ipairs(rich_text.blocks(value)) do
         local ranges = {}
+        local label = block.label
         for _, span in ipairs(block.bold or {}) do
             ranges[#ranges + 1] = span[1] .. ':' .. span[2]
         end
+        if block.table_columns then
+            label = label:gsub('\t', '  │  ')
+            if block.table_header and #label > 0 then ranges[1] = '0:' .. #label end
+        end
         lines[#lines + 1] = table.concat({'M', block.kind, block.heading or 0,
-            escape_preview(block.language or ''), table.concat(ranges, ','), escape_preview(block.label)}, '\t') .. '\n'
+            escape_preview(block.language or ''), table.concat(ranges, ','), escape_preview(label)}, '\t') .. '\n'
     end
     return table.concat(lines)
 end
