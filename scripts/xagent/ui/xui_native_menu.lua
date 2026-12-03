@@ -71,8 +71,33 @@ function Menu:poll_watch()
     self:show(1, true)
 end
 
-function Menu:show(page, refresh)
-    self.page, self.detail, self.entries = page, nil, {}
+local function log_detail(reply)
+    if reply[1] ~= 'ok' then return clean(reply[2]) end
+    return clean(table.concat({reply[2], '请求', reply[3], '响应', reply[4]}, '\n\n'))
+end
+
+function Menu:poll_logs()
+    if self.page ~= 4 then return end
+    local now = xtimer.now_ms()
+    if now < (self.next_log_poll or 0) then return end
+    self.next_log_poll = now + 300
+    local result = self.request({'logs'})
+    local snapshot = table.concat(result, '\0')
+    if snapshot == self.log_snapshot then return end
+    self.log_snapshot = snapshot
+    if self.log_entry then
+        local detail = log_detail(self.request(self.log_entry))
+        if detail ~= self.detail then
+            self.detail = detail
+            assert(self.detail_edit:set_text(detail))
+        end
+    else
+        self:show(4, true, result)
+    end
+end
+
+function Menu:show(page, refresh, catalog)
+    self.page, self.detail, self.entries, self.log_entry = page, nil, {}, nil
     local window = self.window
     if page ~= 1 then self:watch(nil) end
     assert(self.panel:set_visible(page ~= nil))
@@ -104,7 +129,8 @@ function Menu:show(page, refresh)
             end
         end
     else
-        local result = self.request({catalogs[page - 1]})
+        local result = catalog or self.request({catalogs[page - 1]})
+        if page == 4 then self.log_snapshot = table.concat(result, '\0') end
         if result[1] ~= 'ok' then description = result[2]
         elseif page == 2 then
             description = '选择模型进行编辑'
@@ -116,8 +142,9 @@ function Menu:show(page, refresh)
                 add(kind == 'builtin' and name or label, kind == 'mcp' and {'mcp-read', name} or {text = label})
             end
         else
-            description = result[2] == 'pending' and '有请求进行中' or '选择请求查看详情'
-            for i = 3, #result, 2 do add(result[i + 1], {'log-read', result[i]}) end
+            description = #result == 2 and '本次运行暂无 API 请求' or
+                (result[2] == 'pending' and '有请求进行中' or '选择请求查看详情')
+            for i = 3, #result, 2 do add(result[i + 1], {'log-read', result[i]}, result[i]) end
         end
     end
     assert(window:set_text('inspector_title', pages[page]))
@@ -180,11 +207,11 @@ function Menu:select(id)
     local detail = entry.file or entry.text
     if entry[1] then
         local reply = self.request(entry)
-        if reply[1] ~= 'ok' then detail = reply[2]
-        elseif entry[1] == 'mcp-read' then
-            detail = table.concat({reply[2], reply[3], reply[4], reply[6]}, '\n')
+        if entry[1] == 'log-read' then
+            self.log_entry, detail = entry, log_detail(reply)
+        elseif reply[1] ~= 'ok' then detail = reply[2]
         else
-            detail = table.concat({reply[2], '请求', reply[3], '响应', reply[4]}, '\n\n')
+            detail = table.concat({reply[2], reply[3], reply[4], reply[6]}, '\n')
         end
     end
     self.detail, self.entries = clean(detail), {}

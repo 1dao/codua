@@ -3,6 +3,7 @@ package.path = 'scripts/?.lua;' .. package.path
 local utils = require('xutils')
 local native_view = require('codua_native_view')
 local sessions = require('xagent.session.session')
+local api_log = require('xagent.llm.api_log')
 local fs = dofile('scripts/core/share/xfs.lua')
 local dir = 'tmp/xui_native_layout_' .. utils.hex_encode(assert(xnet.random_bytes(8)))
 local prompt = '原生界面\n离线测试 🙂'
@@ -14,6 +15,7 @@ local menu_picks = {}
 local watch_file = dir .. '/watch-fixture.txt'
 local models_file = dir .. '/models.json'
 local watch_id
+local log_record
 
 return {
     __tick_ms = 16,
@@ -165,6 +167,17 @@ return {
             phase = 'unfiltered'
         elseif phase == 'unfiltered' then
             assert(window:find('history'):get_selection())
+            send = {type = 'click', action = 'chat.collapse_sidebar'}
+            phase = 'sessions_collapsed'
+        elseif phase == 'sessions_collapsed' then
+            local _, _, width = window:find('sidebar'):bounds()
+            assert(width == sidebar_width and window:find('collapse_sidebar'):get_text() == '展开')
+            assert(window:find('search'):focus())
+            send = {type = 'click', action = 'chat.collapse_sidebar'}
+            phase = 'sessions_expanded'
+        elseif phase == 'sessions_expanded' then
+            local _, _, width = window:find('sidebar'):bounds()
+            assert(width == sidebar_width and window:find('collapse_sidebar'):get_text() == '折叠')
             menu_picks = {{'main_menu', 5, 2}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'models'
@@ -245,6 +258,23 @@ return {
             assert(os.remove(watch_file))
             phase = 'watch_removed'
         elseif phase == 'watch_removed' and not window:find('inspector_tree'):set_selection(watch_id) then
+            menu_picks = {{'main_menu', 5, 4}}
+            send = {type = 'click', action = 'chat.main_menu'}
+            phase = 'logs_empty'
+        elseif phase == 'logs_empty' then
+            assert(window:find('inspector_description'):get_text() == '本次运行暂无 API 请求')
+            log_record = api_log.begin({url = 'http://127.0.0.1:1/v1', model = 'offline', body = 'test-request'})
+            phase = 'logs_pending'
+        elseif phase == 'logs_pending' and window:find('inspector_tree'):set_selection(tostring(log_record.seq)) then
+            assert(window:find('inspector_description'):get_text() == '有请求进行中')
+            send = {type = 'select', action = 'chat.inspector_select', node_id = tostring(log_record.seq)}
+            phase = 'log_detail'
+        elseif phase == 'log_detail' then
+            local detail = window:get_edit_text('inspector_detail')
+            assert(detail:find('test-request', 1, true) and detail:find('（进行中）', 1, true))
+            api_log.fail(log_record, {error = 'test-http-failure'})
+            phase = 'log_finished'
+        elseif phase == 'log_finished' and window:get_edit_text('inspector_detail'):find('test-http-failure', 1, true) then
             print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end

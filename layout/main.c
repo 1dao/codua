@@ -82,7 +82,7 @@ static bool load_view(xui_window *window, char *error, size_t capacity)
 static bool apply_theme(xui_window *window, const codua_theme *theme)
 {
     const struct { const char *id; xui_color color; } colors[] = {
-        {"title_bar", theme->title}, {"sidebar", theme->sidebar}, {"inspector", theme->sidebar},
+        {"title_bar", theme->title}, {"sidebar", theme->sidebar}, {"inspector", theme->background},
         {"tab_rule", theme->tab_rule}, {"composer", theme->widgets.control.outline},
         {"composer_fill", theme->field}, {"composer_mode_badge", theme->mode_badge},
         {"caption", theme->heading}, {"heading", theme->heading}, {"welcome_title", theme->heading},
@@ -123,7 +123,7 @@ static bool apply_theme(xui_window *window, const codua_theme *theme)
         xui_window_set_color(window, XUI_ROOT, theme->background) &&
         xui_window_set_edit_colors(window, xui_window_find_slot(window, "editor"), theme->field, theme->heading) &&
         xui_window_set_edit_colors(window, xui_window_find_slot(window, "search"), theme->field, theme->heading) &&
-        xui_window_set_edit_colors(window, xui_window_find_slot(window, "inspector_detail"), theme->field, theme->heading) &&
+        xui_window_set_edit_colors(window, xui_window_find_slot(window, "inspector_detail"), theme->background, theme->heading) &&
         xui_window_set_edit_colors(window, xui_window_find_slot(window, "rename"), theme->field, theme->heading);
 }
 
@@ -233,7 +233,7 @@ static bool save_model_form(void *opaque, HWND dialog, bool saving)
     lua_pushvalue(lua, 5);
     lua_createtable(lua, (int)context->count, 0);
     for (size_t i = 0; i < context->count; ++i) {
-        wchar_t *wide = xui_win32_read_control_text(context->fields[i].control);
+        wchar_t *wide = xui_win32_form_read_value(&context->fields[i]);
         char *value = wide ? xui_utf16_to_utf8_alloc(wide, wcslen(wide)) : NULL;
         free(wide);
         if (!value) {
@@ -267,11 +267,17 @@ static int edit_model(lua_State *lua)
     const bool adding = strcmp(operation, "add") == 0;
     const bool remove = strcmp(operation, "delete") == 0;
     const bool restore = strcmp(operation, "restore") == 0;
+    static const xui_win32_form_option protocols[] = {
+        {L"自动识别", L""},
+        {L"OpenAI (Chat Completions)", L"openai"},
+        {L"OpenAI (Responses)", L"responses"},
+        {L"Anthropic (Messages)", L"anthropic"},
+    };
     xui_win32_form_field fields[] = {
         {.label = L"显示名称（可选）"},
         {.label = L"服务地址"},
         {.label = L"模型 ID"},
-        {.label = L"协议（留空自动识别）"},
+        {.label = L"协议", .options = protocols, .option_count = ARRAYSIZE(protocols)},
         {.label = has_token ? L"Token（留空保留现有凭据）" : L"Token（可选）"},
         {.label = L"代理（留空继承，direct 直连）"},
     };

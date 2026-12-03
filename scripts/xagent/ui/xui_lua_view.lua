@@ -63,7 +63,7 @@ local layout = {
     },
 }
 
-function View:refresh_history(items)
+function View:refresh_history(items, reset_expansion)
     self.history_source = items
     local rows, recent, lookup = {}, {}, {}
     local groups, by_path, visible = {}, {}, {}
@@ -99,13 +99,15 @@ function View:refresh_history(items)
     end
     table.move(recent, 1, #recent, #rows + 1, rows)
     for _, group in ipairs(groups) do
-        rows[#rows + 1] = {id = group.id, label = group.title ~= '' and group.title or '工作区', expanded = true}
+        rows[#rows + 1] = {id = group.id, label = group.title ~= '' and group.title or '工作区',
+            expanded = not self.sessions_collapsed or self.history_search_expanded == true}
         table.move(group.pinned, 1, #group.pinned, #rows + 1, rows)
         table.move(group.recent, 1, #group.recent, #rows + 1, rows)
     end
     self.history_items = lookup
     self.history_visible = visible
-    assert(self.history:refresh_nodes(rows))
+    if reset_expansion then assert(self.history:set_nodes(rows))
+    else assert(self.history:refresh_nodes(rows)) end
 end
 
 function View:sync_history_selection()
@@ -395,13 +397,17 @@ function View:step()
             if event.action == 'chat.rename_save' then event.action = 'history_confirm' end
             if event.action == 'chat.rename_cancel' then event.action = 'history_cancel' end
         end
-        if self.native_layout and event.type == 'click' and
-            (event.action == 'chat.show_sidebar' or event.action == 'chat.collapse_sidebar') then
-            local collapsed = event.action == 'chat.collapse_sidebar' or not self.history_collapsed
+        if self.native_layout and event.type == 'click' and event.action == 'chat.show_sidebar' then
+            local collapsed = not self.history_collapsed
             assert(self.window:set_splitter_collapsed('divider', collapsed))
             self.history_collapsed = collapsed
             self:layout_welcome()
-            if event.action == 'chat.collapse_sidebar' then assert(self.window:find('show_sidebar'):focus()) end
+        elseif self.native_layout and event.type == 'click' and event.action == 'chat.collapse_sidebar' then
+            self.sessions_collapsed = not self.sessions_collapsed
+            self.history_search_expanded = false
+            assert(self.window:set_text('collapse_sidebar', self.sessions_collapsed and '展开' or '折叠'))
+            self:refresh_history(self.history_source, true)
+            self:sync_history_selection()
         elseif self.history_prompt then
             self:handle_history_prompt(event)
         elseif self.native_menu and self.native_menu:handle(event) then
@@ -413,8 +419,11 @@ function View:step()
         elseif event.action == 'open' and self.busy then
             self:sync_history_selection()
         elseif self.native_layout and event.type == 'change' and event.id == 'search' then
+            local was_expanded = self.history_search_expanded == true
             self.history_query = (event.text or ''):lower()
-            self:refresh_history(self.history_source)
+            self.history_search_expanded = self.history_query ~= ''
+            self:refresh_history(self.history_source, self.sessions_collapsed and
+                was_expanded ~= self.history_search_expanded)
             self:sync_history_selection()
         elseif event.type == 'change' and event.id == self.ids.model then
             if not self.busy and self.profiles[event.value] then self.profile = event.value end
@@ -444,7 +453,10 @@ function View:step()
             end
         end
     end
-    if self.native_menu then self.native_menu:poll_watch() end
+    if self.native_menu then
+        self.native_menu:poll_watch()
+        self.native_menu:poll_logs()
+    end
     return true
 end
 
