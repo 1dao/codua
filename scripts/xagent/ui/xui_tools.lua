@@ -4,11 +4,17 @@ local connections = require('xagent.mcp.registry')
 local registry = require('xagent.tools.registry')
 local subprocess = require('xagent.proc.subprocess')
 local proxy = dofile('scripts/core/share/xproxy.lua')
+local path = dofile('scripts/core/share/xpath.lua')
 local xutils = require('xutils')
 
 local M = {}
 local Tools = {}
 Tools.__index = Tools
+
+local function workspace_key(cwd)
+    if path.is_windows then return (path.normalize_windows_separators(cwd):gsub('/+$', '')):lower() end
+    return cwd
+end
 
 function M.new()
     local builtin = {}
@@ -23,7 +29,7 @@ function M.new()
 end
 
 function Tools:load(cwd, verify)
-    self.connecting, self.cwd = true, cwd
+    self.connecting, self.cwd_key = true, workspace_key(cwd)
     local ok, result = pcall(bootstrap.bootstrap, cwd, {verify = verify})
     self.connecting = false
     self.summary = ok and result or {errors = {'无法加载 MCP 服务器。'}}
@@ -31,8 +37,33 @@ function Tools:load(cwd, verify)
 end
 
 function Tools:prepare(cwd, verify)
-    if self.cwd ~= cwd then self:load(cwd, verify) end
+    if self.cwd_key ~= workspace_key(cwd) then self:load(cwd, verify) end
     return registry.to_api_params(), connections.instructions()
+end
+
+function Tools:start(cwd, verify)
+    local co = coroutine.create(function()
+        self:load(cwd, verify)
+        while self.next_workspace do
+            local next_workspace = self.next_workspace
+            self.next_workspace = nil
+            self:load(next_workspace.cwd, next_workspace.verify)
+        end
+    end)
+    return coroutine.resume(co)
+end
+
+function Tools:ensure_workspace(cwd, verify)
+    local already_loaded = self.cwd_key == workspace_key(cwd)
+    if self.connecting then
+        if not already_loaded then
+            self.next_workspace = {cwd = cwd, verify = verify}
+        elseif not self.next_workspace or workspace_key(self.next_workspace.cwd) ~= self.cwd_key then
+            self.next_workspace = nil
+        end
+    elseif not already_loaded then
+        self:start(cwd, verify)
+    end
 end
 
 function Tools:shutdown()
@@ -45,21 +76,29 @@ local connection_label = {
     failed = '连接失败', closed = '已断开',
 }
 
-function Tools:catalog(cwd)
+function Tools:catalog(cwd, compact)
     local servers, errors = mcp_config.load(cwd)
-    if self.cwd == cwd and self.summary then errors = self.summary.errors end
+    local same_workspace = self.cwd_key == workspace_key(cwd)
+    if same_workspace and self.summary then errors = self.summary.errors end
     local fields = {'ok', self.connecting and 'connecting' or 'ready'}
     local names = {}
     for name in pairs(servers) do names[#names + 1] = name end
     table.sort(names)
     for _, name in ipairs(names) do
         local cfg = servers[name]
-        local item = self.cwd == cwd and connections.get(name)
+        local item = same_workspace and connections.get(name)
         local status = item and item.connection.status
         local scope = cfg.scope == 'project' and '项目' or '用户'
         local caption = string.format('%s · %s · %s · %s', name, cfg.type, scope,
             status and (connection_label[status] or status) or '尚未加载')
         if item and #item.tools > 0 then caption = caption .. ' · ' .. #item.tools .. ' 个工具' end
+        if compact then
+            caption = string.format('%s · %s · %d 工具', name, cfg.type, item and #item.tools or 0)
+            if status ~= 'connected' then
+                caption = caption .. ' · ' .. (status and (connection_label[status] or status)
+                    or (self.connecting and (same_workspace and '连接中' or '等待连接') or '尚未加载'))
+            end
+        end
         fields[#fields + 1] = 'mcp'
         fields[#fields + 1] = name
         fields[#fields + 1] = caption
@@ -97,7 +136,7 @@ end
 function Tools:request(fields, state)
     local action, name = fields[1], fields[2]
     local cwd = state.cwd()
-    if action == 'tools' then return self:catalog(cwd) end
+    if action == 'tools' then return self:catalog(cwd, name == 'compact') end
     local servers = mcp_config.load(cwd)
     local cfg = servers[name]
     if action == 'mcp-read' then
@@ -106,7 +145,7 @@ function Tools:request(fields, state)
             cfg.args and xutils.json_pack(cfg.args) or '[]', cfg.scope,
             (cfg.env or cfg.headers) and '1' or '0'}
     end
-    if state.busy() or self.connecting then return {'error', '请在当前请求或 MCP 连接结束后重试。'} end
+    if state.busy() then return {'error', '请在当前请求结束后重试。'} end
     local success, err
     if action == 'mcp-delete' then
         if not cfg or cfg.scope ~= 'user' then return {'error', '请在工作区的 .mcp.json 中编辑项目配置。'} end
@@ -144,9 +183,14 @@ function Tools:request(fields, state)
     end
     if not success then return {'error', err or '无法更新 MCP 配置。'} end
     local selected = state.profiles[tonumber(fields[8]) or 1]
-    local co = coroutine.create(function() self:load(cwd, selected and selected.verify) end)
-    local started = coroutine.resume(co)
-    if not started then return {'error', '无法重新加载 MCP。'} end
+    local verify = selected and selected.verify
+    if self.connecting then
+        -- The running handshake uses its own config snapshot. Reload the saved
+        -- config after it finishes rather than clearing the registry mid-load.
+        self.next_workspace = {cwd = cwd, verify = verify}
+    elseif not self:start(cwd, verify) then
+        return {'error', '无法重新加载 MCP。'}
+    end
     return self:catalog(cwd)
 end
 

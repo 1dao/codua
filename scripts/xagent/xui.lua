@@ -33,7 +33,9 @@ local function history_payload(items, profiles)
         if id == 'string' or id == 'number' then
             local token = session_token(item.id)
             if not by_token[token] then
-                local dir = tostring(item.cwd or ''):gsub('\\', '/'):gsub('/+$', '')
+                local dir = tostring(item.cwd or '')
+                if xpath.is_windows then dir = xpath.normalize_windows_separators(dir) end
+                dir = dir:gsub('/+$', '')
                 local key = dir:lower()
                 local group = lookup[key]
                 if not group then
@@ -172,8 +174,15 @@ local function update()
         end
         return
     end
-    local token, action, profile_index, prompt = window.ui:poll_request()
+    local request = window.pending_send or {window.ui:poll_request()}
+    local token, action, profile_index, prompt = table.unpack(request)
     if not token then return end
+    local send_cancelled = window.pending_send and window.ui:take_cancel()
+    if action == 'send' and window.tools.connecting and not send_cancelled then
+        window.pending_send = request
+        return
+    end
+    window.pending_send = nil
     local item = window.sessions[token] or {title = '新对话'}
     if conversation_token ~= token or (token == 'new' and action == 'open') then
         conversation_token = token
@@ -190,6 +199,11 @@ local function update()
         if not ok then print(err or 'The xui window rejected a conversation update'); xthread.stop(1) end
     end
     if not current then reply('idle', '无法打开会话。'); return end
+    if send_cancelled then reply('idle', '已取消发送。'); return end
+    local function connect_workspace(cwd)
+        local selected = window.profiles[tonumber(profile_index) or 1]
+        window.tools:ensure_workspace(cwd, selected and selected.verify)
+    end
     if action == 'workspace' then
         local stat = xpath.is_absolute(prompt) and not prompt:find('[%z\1-\31\127]') and xutils.stat(prompt)
         if not stat or stat.type ~= 'directory' then
@@ -201,6 +215,12 @@ local function update()
         conversation_token, current = 'new', conversation
         item = {title = '新对话'}
         reply('idle', nil, nil, 'new')
+        connect_workspace(current.cwd)
+        return
+    end
+    if action == 'open' then
+        reply('idle')
+        connect_workspace(current.cwd)
         return
     end
     if action == 'delete' then
@@ -238,7 +258,6 @@ local function update()
         reply('idle', '请为所选模型配置凭据。')
         return
     end
-    if window.tools.connecting then reply('idle', 'MCP 正在连接，请稍后重试。'); return end
     current.cancelled = nil
     local turn = { partial = '', status = '正在思考…', next_publish = 0, dirty = true }
     turn.publish = function() reply('stream', turn.status, nil, nil, turn.partial) end
@@ -336,6 +355,10 @@ local function init()
     local test_mode = xutils.get_config('XUI_SELF_TEST')
     window.test = test_mode == '1' or test_mode == 'chat'
     if window.test then window.test_deadline = xtimer.now_ms() + 20000 end
+    local function connect_startup_workspace()
+        local selected = profiles[1]
+        window.tools:ensure_workspace(window.default_cwd, selected and selected.verify)
+    end
 
     if use_lua then
         local theme = use_layout and xutils.get_config('XUI_THEME')
@@ -347,6 +370,7 @@ local function init()
         window.reply = function(_, item, current, state)
             return view:receive(item, current, state, state.history and session.list(dir))
         end
+        connect_startup_workspace()
         return
     end
 
@@ -372,6 +396,7 @@ local function init()
             end
         end,
     }
+    connect_startup_workspace()
 end
 
 local function uninit()

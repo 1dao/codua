@@ -76,7 +76,9 @@ function View:refresh_history(items, reset_expansion)
                 local title = text.valid_utf8(tostring(item.title or '未命名会话')):gsub('[%z\r\n]', ' ')
                 local row = {id = token, label = item.pinned and '★ ' .. title or title}
                 if self.native_layout then
-                    local directory = tostring(item.cwd or ''):gsub('\\', '/'):gsub('/+$', '')
+                    local directory = tostring(item.cwd or '')
+                    if pathutil.is_windows then directory = pathutil.normalize_windows_separators(directory) end
+                    directory = directory:gsub('/+$', '')
                     local key = pathutil.is_windows and directory:lower() or directory
                     if title:lower():find(query, 1, true) or key:lower():find(query, 1, true) then
                         local group = by_path[key]
@@ -362,7 +364,7 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     view.history = assert(window:find('history'))
     if native_theme then
         view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, set_native_theme, settings,
-            xui.edit_model)
+            xui.edit_model, xui.edit_mcp)
     end
     if #profiles == 0 then assert(view.model:set_enabled(false)) end
     assert(window:set_shortcut('enter', {'primary'}, 'send_prompt', ids.composer))
@@ -456,6 +458,7 @@ function View:step()
     if self.native_menu then
         self.native_menu:poll_watch()
         self.native_menu:poll_logs()
+        self.native_menu:poll_mcp()
     end
     return true
 end

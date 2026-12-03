@@ -29,6 +29,13 @@ function M.basename(p)
     return (tostring(p or ''):gsub('[/\\]+$', ''):match('[^/\\]+$')) or p
 end
 
+function M.normalize_windows_separators(p)
+    p = p:gsub('\\', '/')
+    local unc = p:sub(1, 2) == '//'
+    p = p:gsub('/+', '/')
+    return unc and ('/' .. p) or p
+end
+
 function M.dirname(p)
     local d = tostring(p or ''):gsub('[/\\]+$', ''):match('^(.*)[/\\][^/\\]+$')
     return d or '.'

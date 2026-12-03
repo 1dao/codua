@@ -163,10 +163,22 @@ local function init()
         type(native.open_chat) == 'function' and not native.open,
         'The native test requires the built-in C chat module')
     local open_chat = native.open_chat
-    native.open_chat = function(...)
+    native.open_chat = function(data, layout, settings, mode)
         setup_mcp_fixture()
-        local chat = assert(open_chat(...))
+        local chat = assert(open_chat(data, layout, settings, mode))
+        local first_step = true
         return setmetatable({
+            step = function()
+                -- The fixture sends scripted actions back to back. Let MCP
+                -- handshakes finish just as the settings UI requires.
+                if settings('tools'):match('^ok%zconnecting%z') then return true end
+                if first_step then
+                    first_step = false
+                    local entry = assert(require('xagent.mcp.registry').get('fixture_project'))
+                    spec.equal(entry.connection.status, 'connected')
+                end
+                return chat:step()
+            end,
             test_passed = function() return chat:test_passed() and verify_persistence() end,
         }, {__index = function(_, key)
             return function(_, ...) return chat[key](chat, ...) end

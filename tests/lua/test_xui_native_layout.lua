@@ -14,8 +14,10 @@ local sidebar_width
 local menu_picks = {}
 local watch_file = dir .. '/watch-fixture.txt'
 local models_file = dir .. '/models.json'
+local mcp_file = dir .. '/mcp.json'
 local watch_id
 local log_record
+local startup_mcp, last_mcp_workspace
 
 return {
     __tick_ms = 16,
@@ -60,7 +62,23 @@ return {
             end
             return 'saved'
         end
-        require('xagent.mcp.bootstrap').bootstrap = function() return {} end
+        require('xagent.mcp.bootstrap').bootstrap = function(cwd)
+            if not startup_mcp then startup_mcp = cwd end
+            last_mcp_workspace = cwd
+            return {}
+        end
+        local mcp_config = require('xagent.mcp.config')
+        mcp_config.user_file = function() return mcp_file end
+        native_view.edit_mcp = function(_, values, operation, _, save)
+            if phase == 'mcp_add' then
+                assert(operation == 'add' and values[2] == 'http')
+                assert(save({'fixture_mcp', 'http', '', '[]', ''}))
+                assert(not save({'fixture_mcp', 'http', 'http://127.0.0.1:1/mcp', '[]', ''}))
+                return 'saved'
+            end
+            assert(phase == 'mcp_delete' and operation == 'delete' and values[1] == 'fixture_mcp')
+            return 'delete'
+        end
         require('xagent.core.loop').run = function(opts)
             assert(opts.cfg.model == 'offline' and opts.messages[#opts.messages].content == prompt)
             calls = calls + 1
@@ -78,6 +96,7 @@ return {
             window, set_theme = open(theme)
             assert(window, set_theme)
             return setmetatable({
+                select_folder = function() return utils.cwd() .. '/' .. dir end,
                 popup_menu_at = function(_, items, anchor, alignment)
                     local pick = assert(table.remove(menu_picks, 1))
                     assert(anchor == pick[1] and alignment == 'right' and #items == pick[2])
@@ -93,7 +112,22 @@ return {
             end}), set_theme
         end
         app = dofile('scripts/xagent/xui.lua')
+        local list_sessions = sessions.list
+        sessions.list = function()
+            return {
+                {id = 'fixture-double', title = '重复分隔符', cwd = 'C://fixture/codua'},
+                {id = 'fixture-normal', title = '单个分隔符', cwd = 'c:/fixture/codua'},
+            }
+        end
         app.__init()
+        assert(startup_mcp == utils.cwd())
+        sessions.list = list_sessions
+        local history = assert(window:find('history'))
+        assert(history:set_selection('workspace:' .. utils.hex_encode('sc:/fixture/codua'):lower()))
+        assert(not history:set_selection('workspace:' .. utils.hex_encode('sc://fixture/codua'):lower()))
+        assert(history:set_selection(utils.hex_encode('sfixture-double'):lower()))
+        assert(history:set_selection(utils.hex_encode('sfixture-normal'):lower()))
+        assert(history:set_selection(nil))
         models = assert(window:find('models'))
         activity = assert(window:find('activity'))
         button = assert(window:find('send'))
@@ -183,6 +217,9 @@ return {
             phase = 'models'
         elseif phase == 'models' then
             assert(window:find('inspector_title'):get_text() == '模型设置')
+            local add_x, _, add_width = window:find('inspector_add'):bounds()
+            local close_x = window:find('inspector_close'):bounds()
+            assert(close_x - add_x - add_width == 4)
             local ix = window:find('inspector'):bounds()
             local x, _, width = window:find('conversation_content'):bounds()
             assert(x + width <= ix)
@@ -190,7 +227,7 @@ return {
             phase = 'model_cancel'
         elseif phase == 'model_cancel' then
             assert(not fs.read_file(models_file))
-            send = {type = 'click', action = 'chat.inspector_action'}
+            send = {type = 'click', action = 'chat.inspector_add'}
             phase = 'model_add'
         elseif phase == 'model_add' then
             assert(models:get_value() == 2)
@@ -205,7 +242,36 @@ return {
             phase = 'model_delete'
         elseif phase == 'model_delete' then
             assert(#require('xagent.config').load_user_models() == 0 and models:get_value() == 1)
-            assert(window:find('inspector_description'):get_text() == '选择模型进行编辑')
+            assert(window:find('inspector_description'):get_text() == '')
+            local _, y = window:find('inspector'):bounds()
+            local _, tree_y = window:find('inspector_tree'):bounds()
+            assert(tree_y == y + 40)
+            assert(not window:find('inspector_refresh'):focus())
+            menu_picks = {{'main_menu', 5, 3}}
+            send = {type = 'click', action = 'chat.main_menu'}
+            phase = 'mcp_catalog'
+        elseif phase == 'mcp_catalog' then
+            assert(window:find('inspector_title'):get_text() == 'MCP 服务器')
+            assert(window:find('inspector_add'):get_text() == '+')
+            local x, _, width = window:find('inspector_add'):bounds()
+            local refresh_x, _, refresh_width = window:find('inspector_refresh'):bounds()
+            assert(width == refresh_width and x + width <= refresh_x)
+            assert(not window:find('inspector_action'):focus())
+            send = {type = 'click', action = 'chat.inspector_add'}
+            phase = 'mcp_add'
+        elseif phase == 'mcp_add' then
+            local tree = window:find('inspector_tree')
+            assert(tree:set_selection('mcp:fixture_mcp'))
+            local _, label = tree:get_selection()
+            assert(label:match('^fixture_mcp · http · 0 工具'))
+            send = {type = 'click', action = 'chat.inspector_refresh'}
+            phase = 'mcp_refresh'
+        elseif phase == 'mcp_refresh' then
+            assert(window:find('inspector_tree'):get_selection() == 'mcp:fixture_mcp')
+            send = {type = 'select', action = 'chat.inspector_select', node_id = 'mcp:fixture_mcp'}
+            phase = 'mcp_delete'
+        elseif phase == 'mcp_delete' then
+            assert(not window:find('inspector_tree'):set_selection('mcp:fixture_mcp'))
             send = {type = 'click', action = 'chat.inspector_close'}
             phase = 'close_inspector'
         elseif phase == 'close_inspector' then
@@ -263,6 +329,8 @@ return {
             phase = 'logs_empty'
         elseif phase == 'logs_empty' then
             assert(window:find('inspector_description'):get_text() == '本次运行暂无 API 请求')
+            assert(not window:find('inspector_action'):focus())
+            assert(window:find('inspector_refresh'):focus())
             log_record = api_log.begin({url = 'http://127.0.0.1:1/v1', model = 'offline', body = 'test-request'})
             phase = 'logs_pending'
         elseif phase == 'logs_pending' and window:find('inspector_tree'):set_selection(tostring(log_record.seq)) then
@@ -275,6 +343,20 @@ return {
             api_log.fail(log_record, {error = 'test-http-failure'})
             phase = 'log_finished'
         elseif phase == 'log_finished' and window:get_edit_text('inspector_detail'):find('test-http-failure', 1, true) then
+            assert(window:find('inspector_action'):get_text() == '返回')
+            send = {type = 'click', action = 'chat.inspector_refresh'}
+            phase = 'log_refreshed'
+        elseif phase == 'log_refreshed' then
+            assert(window:get_edit_text('inspector_detail'):find('test-http-failure', 1, true))
+            send = {type = 'click', action = 'chat.inspector_action'}
+            phase = 'log_back'
+        elseif phase == 'log_back' then
+            assert(window:find('inspector_tree'):set_selection(tostring(log_record.seq)))
+            assert(not window:find('inspector_action'):focus())
+            send = {type = 'click', action = 'chat.workspace.pick'}
+            phase = 'workspace_mcp'
+        elseif phase == 'workspace_mcp' then
+            assert(last_mcp_workspace == utils.cwd() .. '/' .. dir)
             print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end
@@ -284,6 +366,7 @@ return {
         if app then app.__uninit() end
         os.remove(watch_file)
         os.remove(models_file)
+        os.remove(mcp_file)
         for _, item in ipairs(sessions.list(dir)) do os.remove(item.path) end
         os.remove(dir)
     end,
