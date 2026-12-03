@@ -63,6 +63,8 @@ return {
             local response = {role = 'assistant', content = complete}
             opts.messages[#opts.messages + 1] = response
             opts.on_event({type = 'assistant', message = response})
+            opts.on_event({type = 'tool_result', id = 'docs', result = {content =
+                'Fetched https://example.test/docs (HTTP 200, 42 bytes)\n\n# 快速开始\n[文档](https://example.test/docs)'}})
             return {stop_reason = 'end_turn', usage = {}}
         end
         local open = xui.open
@@ -159,6 +161,10 @@ return {
         elseif phase == 'initial' and fixture and find_row(function(row) return row.kind == 'code' end) then
             local code = assert(find_row(function(row) return row.kind == 'code' end))
             assert(code.language == 'lua' and code.label == 'local answer = "中文"')
+            assert(code.background == '#EEF3F2' and code.caption == '#126F64')
+            assert(code.colors[1][1] == 0 and code.colors[1][2] == 5 and code.colors[1][3] == '#7E37A3')
+            local last = code.colors[#code.colors]
+            assert(code.label:sub(last[1] + 1, last[2]) == '"中文"' and last[3] == '#2A743D')
             local bold = assert(find_row(function(row) return row.bold ~= nil end))
             local span = bold.bold[1]
             assert(bold.label:sub(span[1] + 1, span[2]) == '中😀')
@@ -187,6 +193,9 @@ return {
             local list = require('xagent.session.session').list(dir)
             assert(#list == 1)
             assert(require('xagent.session.session').load(list[1].path).transcript[2].content == complete)
+            assert(find_row(function(row) return row.kind == 'heading' and row.label == '快速开始' end))
+            local link = assert(find_row(function(row) return row.label == '文档' end))
+            assert(link.colors[1][3] == '#007A84')
             assert(native:find('history_actions'):is_enabled())
             assert(native:find('history'):get_selection())
             click('rename')

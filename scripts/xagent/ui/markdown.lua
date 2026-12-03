@@ -95,12 +95,16 @@ local function styled(s, color)
             if ua and (not a or ua < a) then a, b, content = ua, ub, uc end
             local ca, cb, cc = fragment:find('`([^`]*)`', pos)
             if ca and (not a or ca < a) then a, b, content, kind = ca, cb, cc, 'code' end
+            local la, lb, lc = fragment:find('%[([^%[%]]+)%]%b()', pos)
+            if la and (not a or la < a) then a, b, content, kind = la, lb, lc, 'link' end
             append(a and fragment:sub(pos, a - 1) or fragment:sub(pos))
             if not a then break end
             local first = length + 1
-            if kind == 'code' then
+            if kind == 'code' or kind == 'link' then
                 append(content)
-                syntax[#syntax + 1] = { first = first, last = length, kind = 'string' }
+                if length >= first then
+                    syntax[#syntax + 1] = { first = first, last = length, kind = kind == 'link' and 'link' or 'string' }
+                end
             else
                 parse(content, depth + 1)
                 spans[#spans + 1] = { first = first, last = length }
@@ -108,7 +112,7 @@ local function styled(s, color)
             pos = b + 1
         end
     end
-    parse(s:gsub('%[(.-)%]%((.-)%)', '%1'), 0)
+    parse(s, 0)
     return { text = table.concat(parts), color = color, bold_spans = spans, syntax = syntax }
 end
 

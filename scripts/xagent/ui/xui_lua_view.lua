@@ -2,6 +2,7 @@ local xutils = require('xutils')
 local text = dofile('scripts/core/share/xtext.lua')
 local pathutil = dofile('scripts/core/share/xpath.lua')
 local rich_text = require('xagent.ui.xui_rich_text')
+local source = require('xagent.ui.source_highlighter')
 
 local M = {}
 local View = {}
@@ -363,7 +364,11 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     view.reference = assert(window:find(ids.reference))
     view.history = assert(window:find('history'))
     if native_theme then
-        view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, set_native_theme, settings,
+        local function apply_theme(theme)
+            if not set_native_theme(theme) then return false end
+            return view:render_transcript(view.transcript_owner, view.transcript_partial)
+        end
+        view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, apply_theme, settings,
             xui.edit_model, xui.edit_mcp)
     end
     if #profiles == 0 then assert(view.model:set_enabled(false)) end
@@ -479,24 +484,27 @@ function View:take_cancel()
     return cancel
 end
 
-local roles = { user = '你', assistant = '助手', tool = '工具', system = '系统' }
+local roles = { assistant = 'codua', system = '系统' }
 
-local function message_text(content)
-    if type(content) == 'string' then return content end
-    local parts = {}
-    if type(content) == 'table' then
-        for _, block in ipairs(content) do
-            if type(block) == 'table' then
-                parts[#parts + 1] = type(block.text) == 'string' and block.text or '[内容]'
-            end
-        end
+local palettes = {
+    light = {accent = '#126F64', command = '#007A84', output = '#617478', code = '#EEF3F2',
+        table_header = '#EFF7F4', syntax = {238, 243, 242}},
+    dark = {accent = '#7ED4C4', command = '#80DDE5', output = '#AABCC1', code = '#202E36',
+        table_header = '#263A40', syntax = {32, 46, 54}},
+}
+
+local function append_message(rows, key, role, blocks, palette)
+    if roles[role] then
+        rows[#rows + 1] = {id = key .. ':role', label = roles[role], foreground = palette.accent}
     end
-    return table.concat(parts, '\n')
-end
-
-local function append_message(rows, key, role, blocks)
-    if role ~= 'user' then rows[#rows + 1] = {id = key .. ':role', label = roles[role] or '消息'} end
     for index, block in ipairs(blocks) do
+        local code = block.kind == 'code'
+        local colors = {}
+        for _, span in ipairs(block.syntax or {}) do
+            local rgba = source.color(span.kind, palette.syntax)
+            local color = span.kind == 'link' and palette.command or rgba and ('#%02X%02X%02X'):format(table.unpack(rgba))
+            if color then colors[#colors + 1] = {span.first - 1, span.last, color} end
+        end
         rows[#rows + 1] = {
             id = key .. ':' .. index,
             label = block.label,
@@ -505,9 +513,52 @@ local function append_message(rows, key, role, blocks)
             language = block.language,
             bold = block.bold,
             bubble = role == 'user',
+            foreground = role == 'tool' and palette.command or role == 'tool_result' and not code and palette.output or nil,
+            background = code and palette.code or block.table_header and palette.table_header or nil,
+            caption = code and palette.accent or nil,
+            colors = #colors > 0 and colors or nil,
         }
     end
     rows[#rows + 1] = {id = key .. ':space', label = ''}
+end
+
+local function message_sections(role, content)
+    local sections, parts = {}, {}
+    local function flush()
+        if #parts == 0 then return end
+        local cleaned = rich_text.clean(table.concat(parts, '\n'), role == 'assistant')
+        sections[#sections + 1] = {role = role,
+            rows = role == 'assistant' and rich_text.blocks(cleaned) or {{label = cleaned}}}
+        parts = {}
+    end
+    if type(content) == 'string' then
+        parts[1] = content
+    elseif type(content) == 'table' then
+        for _, block in ipairs(content) do
+            if type(block) == 'table' then
+                if block.type == 'tool_use' then
+                    flush()
+                    local ok, input = pcall(xutils.json_pack, block.input or {})
+                    local label = '> ' .. tostring(block.name or '工具') .. ' ' .. (ok and input or '{}')
+                    sections[#sections + 1] = {role = 'tool', rows = {{label = rich_text.clean(label)}}}
+                elseif block.type == 'tool_result' then
+                    flush()
+                    local value = type(block.content) == 'string' and block.content or '[结果]'
+                    sections[#sections + 1] = {role = 'tool_result', rows = rich_text.tool_blocks(value)}
+                elseif block.type == 'image' then
+                    parts[#parts + 1] = '[图片]'
+                elseif type(block.text) == 'string' then
+                    if role ~= 'user' or block.text:sub(1, 17) ~= '<system-reminder>' then
+                        parts[#parts + 1] = block.text
+                    end
+                else
+                    parts[#parts + 1] = '[内容]'
+                end
+            end
+        end
+    end
+    flush()
+    return sections
 end
 
 function View:render_transcript(current, partial)
@@ -515,16 +566,16 @@ function View:render_transcript(current, partial)
     local messages = current and current.transcript or {}
     local previous = self.transcript_frame or {}
     local frame = {}
-    local changed = switching or #messages ~= #previous or partial ~= self.transcript_partial
+    local theme = self.native_menu and self.native_menu.theme or 'light'
+    local palette = theme == 'dark' and palettes.dark or palettes.light
+    local changed = switching or #messages ~= #previous or partial ~= self.transcript_partial or
+        palette ~= self.transcript_palette
     for index, message in ipairs(messages) do
         local role = message.role
-        local content = message_text(message.content)
+        local content = message.content
         local cached = self.transcript_blocks[message]
         if not cached or cached.content ~= content or cached.role ~= role then
-            local styled = role == 'assistant'
-            local cleaned = rich_text.clean(content, styled)
-            cached = {content = content, role = role,
-                rows = styled and rich_text.blocks(cleaned) or {{label = cleaned}}}
+            cached = {content = content, role = role, sections = message_sections(role, content)}
             self.transcript_blocks[message] = cached
         end
         frame[index] = cached
@@ -535,16 +586,19 @@ function View:render_transcript(current, partial)
     local generation = switching and self.transcript_generation + 1 or self.transcript_generation
     local prefix, rows = generation .. ':', {}
     for index, message in ipairs(frame) do
-        append_message(rows, prefix .. index, message.role, message.rows)
+        for section_index, section in ipairs(message.sections) do
+            append_message(rows, prefix .. index .. ':' .. section_index, section.role, section.rows, palette)
+        end
     end
     if partial and partial ~= '' then
-        append_message(rows, prefix .. (#messages + 1), 'assistant',
-            rich_text.blocks(rich_text.clean(partial, true)))
+        append_message(rows, prefix .. (#messages + 1) .. ':1', 'assistant',
+            rich_text.blocks(rich_text.clean(partial, true)), palette)
     end
     local ok, err = self.transcript:set_rich_nodes(rows, switching and 'end' or 'follow')
     if ok then
         self.transcript_owner, self.transcript_generation = current, generation
         self.transcript_frame, self.transcript_partial = frame, partial
+        self.transcript_palette = palette
     end
     return ok, err
 end
