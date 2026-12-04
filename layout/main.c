@@ -21,20 +21,7 @@ static bool load_layout_file(xui_window *window, char *error, size_t capacity)
         return false;
     }
     memcpy(name + 1, filename, sizeof(filename));
-    FILE *file = _wfopen(path, L"rb");
-    if (!file) {
-        snprintf(error, capacity, "Could not open codua.layout.json beside the executable");
-        return false;
-    }
-
-    char *json = malloc(XUI_LAYOUT_MAX_BYTES + 1);
-    const size_t length = json ? fread(json, 1, XUI_LAYOUT_MAX_BYTES + 1, file) : 0;
-    const bool readable = json && !ferror(file) && length <= XUI_LAYOUT_MAX_BYTES;
-    fclose(file);
-    if (!readable) snprintf(error, capacity, "Could not read codua.layout.json within the 1 MiB layout limit");
-    const bool loaded = readable && xui_window_load_layout(window, json, length, error, capacity);
-    free(json);
-    return loaded;
+    return xui_window_load_layout_file(window, path, error, capacity);
 }
 
 static bool load_view(xui_window *window, char *error, size_t capacity)

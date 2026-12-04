@@ -23,6 +23,14 @@ return {
     __tick_ms = 16,
     __thread_handle = dofile('scripts/core/share/xrouter.lua').handle,
     __init = function()
+        local probe = assert(require('xui').open(160, 100, 'Layout file test'))
+        local loaded, load_error = probe:load_layout_file(dir .. '/missing.layout.json')
+        assert(not loaded and load_error:find('read layout file', 1, true))
+        assert(probe:load_layout_file('bin/codua.layout.json'))
+        assert(probe:find('editor'))
+        loaded, load_error = probe:load_layout_file('bin/codua.layout.json')
+        assert(not loaded and load_error:find('already has a layout', 1, true))
+        probe:close()
         local get_config = utils.get_config
         utils.get_config = function(name, ...)
             if name == 'XUI_FRONTEND' then return 'layout' end
