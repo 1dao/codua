@@ -51,15 +51,27 @@ return {
         local palette_test = assert(xui.open(160, 100, 'Layout theme test'))
         assert(palette_test:load_layout([[
             {"type":"panel","id":"root","theme":"surface","children":[
+              {"type":"label","id":"heading","theme":"heading"},
               {"type":"button","id":"button","theme":"action"},
               {"type":"edit","id":"field","theme":"input"}
             ]}
         ]]))
         local styled, theme_error = palette_test:apply_layout_styles({{name = 'surface', color = '#203040'}})
         assert(not styled and theme_error:find('action', 1, true))
+        local styles = {
+            {name = 'surface', color = '#20304080', radius = 7, frame = {width = 1, color = '#104080'}},
+            {name = 'action', button = {normal = '#335577'}, radius = 0},
+            {name = 'heading', color = '#FFFFFF', text_size = 16},
+            {name = 'input', edit = {background = '#203040', text = '#DDEEFF'}},
+        }
+        styled, theme_error = palette_test:apply_layout_styles(styles)
+        assert(not styled and theme_error:find('surface', 1, true))
+        styles[1].color = '#203040'
+        assert(palette_test:apply_layout_styles(styles))
         assert(palette_test:apply_layout_styles({
             {name = 'surface', color = '#203040'},
             {name = 'action', button = {normal = '#335577'}},
+            {name = 'heading', color = '#FFFFFF'},
             {name = 'input', edit = {background = '#101020', text = '#DDEEFF'}},
         }))
         palette_test:close()

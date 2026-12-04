@@ -3,13 +3,13 @@
     {"type": "panel", "id": "title_bar", "theme": "title", "left": 0, "right": 0, "top": 0, "height": 38,
       "window_title_bar": {"drag": "title_drag", "minimize": "minimize", "maximize": "maximize", "close": "close"},
       "children": [
-        {"type": "button", "id": "show_sidebar", "theme": "title_icon", "left": 0, "top": 0, "width": 46, "height": 38, "text": "☰", "radius": 6, "on_click": "chat.show_sidebar"},
+        {"type": "button", "id": "show_sidebar", "theme": "title_icon", "left": 0, "top": 0, "width": 46, "height": 38, "text": "☰", "on_click": "chat.show_sidebar"},
         {"type": "button", "id": "workspace", "left": 50, "top": 8, "width": 105, "height": 22, "radius": 6, "on_click": "chat.workspace.pick", "text": "工作区"},
         {"type": "label", "id": "readiness", "theme": "secondary", "left": 170, "top": 0, "bottom": 0, "width": 80, "text": "ready", "size": 12},
         {"type": "panel", "id": "title_drag", "left": 250, "right": 190, "top": 0, "bottom": 0},
-        {"type": "button", "id": "main_menu", "theme": "title_icon", "right": 144, "top": 0, "width": 46, "height": 38, "text": "⋮", "radius": 6, "on_click": "chat.main_menu"},
-        {"type": "button", "id": "minimize", "theme": "title_icon", "right": 92, "top": 0, "width": 46, "height": 38, "text": "−", "radius": 6},
-        {"type": "button", "id": "maximize", "theme": "title_icon", "right": 46, "top": 0, "width": 46, "height": 38, "text": "□", "radius": 6},
+        {"type": "button", "id": "main_menu", "theme": "title_icon", "right": 144, "top": 0, "width": 46, "height": 38, "text": "⋮", "on_click": "chat.main_menu"},
+        {"type": "button", "id": "minimize", "theme": "title_icon", "right": 92, "top": 0, "width": 46, "height": 38, "text": "−"},
+        {"type": "button", "id": "maximize", "theme": "title_icon", "right": 46, "top": 0, "width": 46, "height": 38, "text": "□"},
         {"type": "button", "id": "close", "theme": "close", "right": 0, "top": 0, "width": 46, "height": 38, "text": "×", "radius": 6}
       ]
     },
@@ -66,9 +66,8 @@
                     }
                   ]
                 },
-                {"type": "panel", "id": "composer", "theme": "outline", "left": 0, "right": 0, "bottom": 13, "height": 142, "radius": 17,
+                {"type": "panel", "id": "composer", "theme": "composer", "left": 0, "right": 0, "bottom": 13, "height": 142,
                   "children": [
-                    {"type": "panel", "id": "composer_fill", "theme": "field", "left": 1, "right": 1, "top": 1, "bottom": 1, "radius": 16},
                     {"type": "edit", "id": "editor", "theme": "field", "left": 12, "right": 12, "top": 15, "height": 74,
                       "mode": "multiline", "scrollbar": "auto", "placeholder": "问点什么，或描述一个任务…   @ 引用文件"},
                     {"type": "panel", "id": "composer_toolbar", "left": 10, "right": 12, "top": 94, "height": 30, "flow": "row", "gap": 8,
@@ -81,8 +80,8 @@
                                 {"type": "label", "id": "composer_mode", "theme": "heading", "left": 0, "right": 0, "top": 0, "bottom": 0, "text": "写入 · 自动执行", "size": 14, "align": "center"}
                               ]
                             },
-                            {"type": "label", "id": "composer_hint", "theme": "secondary", "left": 140, "right": 0, "top": 0, "bottom": 0,
-                              "text": "Enter 换行 · Ctrl+Enter 发送", "size": 13}
+                            {"type": "label", "id": "composer_hint", "theme": "composer_hint", "left": 140, "right": 0, "top": 0, "bottom": 0,
+                              "text": "Enter 换行 · Ctrl+Enter 发送"}
                           ]
                         },
                         {"type": "select", "id": "models", "width": 102, "height": 28, "items": ["未配置模型"], "selected": 1},
