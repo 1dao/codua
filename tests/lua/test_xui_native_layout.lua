@@ -22,6 +22,8 @@ local watch_file = dir .. '/watch-fixture.txt'
 local drop_image_file = dir .. '/drop-fixture.png'
 local models_file = dir .. '/models.json'
 local mcp_file = dir .. '/mcp.json'
+local history_workspace = dir .. '/other-project'
+local history_id = 'other-project-session'
 local watch_id
 local log_record
 local startup_mcp, last_mcp_workspace
@@ -160,9 +162,12 @@ return {
             local content = opts.messages[#opts.messages].content
             if calls == 0 then
                 assert(content == prompt)
-            else
+            elseif calls == 1 then
                 assert(#content == 1 and content[1].type == 'image')
                 assert(content[1].source.media_type == 'image/png' and content[1].source.data == image_data)
+            else
+                assert(content == prompt and #opts.messages == 1)
+                assert(opts.ctx.cwd == utils.cwd() .. '/' .. history_workspace)
             end
             calls = calls + 1
             opts.on_event({type = 'text', text = partial})
@@ -525,6 +530,38 @@ return {
             phase = 'workspace_mcp'
         elseif phase == 'workspace_mcp' then
             assert(last_mcp_workspace == utils.cwd() .. '/' .. dir)
+            fs.mkdirp(history_workspace)
+            local original = sessions.new({id = history_id, cwd = utils.cwd() .. '/' .. history_workspace})
+            original:add_user('历史会话内容')
+            assert(original:save(dir))
+            -- Reload history from disk as on startup, without reusing the last folder selection.
+            app.__uninit()
+            app = dofile('scripts/xagent/xui.lua')
+            app.__init()
+            activity = assert(window:find('activity'))
+            assert(window:find('workspace'):get_text() ~= 'other-project')
+            send = {type = 'select', action = 'chat.history.open',
+                node_id = utils.hex_encode('s' .. history_id):lower()}
+            phase = 'history_workspace'
+        elseif phase == 'history_workspace' then
+            assert(window:find('workspace'):get_text() == 'other-project')
+            send = {type = 'click', action = 'chat.chat_tab'}
+            phase = 'new_in_history_workspace'
+        elseif phase == 'new_in_history_workspace' then
+            assert(window:find('workspace'):get_text() == 'other-project', 'New chat lost the active workspace')
+            assert(window:set_edit_text('editor', prompt))
+            send = {type = 'click', action = 'chat.send'}
+            phase = 'save_in_history_workspace'
+        elseif phase == 'save_in_history_workspace' and status == '正在生成…' then
+            assert(coroutine.resume(turn))
+            local items = sessions.list(dir)
+            assert(#items == 2 and calls == 3)
+            for _, item in ipairs(items) do
+                local saved = assert(sessions.load(item.path))
+                assert(saved.cwd == utils.cwd() .. '/' .. history_workspace)
+                local expected = item.id == history_id and '历史会话内容' or prompt
+                assert(saved.transcript[1].content == expected)
+            end
             print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end
@@ -537,6 +574,7 @@ return {
         os.remove(models_file)
         os.remove(mcp_file)
         for _, item in ipairs(sessions.list(dir)) do os.remove(item.path) end
+        os.remove(history_workspace)
         os.remove(dir)
     end,
 }

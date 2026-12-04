@@ -191,7 +191,7 @@ local function update()
     local item = window.sessions[token] or {title = '新对话'}
     if conversation_token ~= token or (token == 'new' and action == 'open') then
         conversation_token = token
-        conversation = token == 'new' and session.new({cwd = window.default_cwd})
+        conversation = token == 'new' and session.new({cwd = window.cwd()})
             or (item.path and session.load(item.path))
     end
     local current = conversation
