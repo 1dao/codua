@@ -8,6 +8,15 @@ Codua 是基于 Lua 和 xnet 的桌面编码助手，支持流式对话、工作
 | Codua | 自研 xui。Windows 原生 C 界面使用 JSON 布局，也提供 Lua 界面 | `main` | `bin/codua.exe` 或 `scripts/xagent/xui.lua` |
 | WebView | HTML/JavaScript 界面，Windows 使用 WebView2，macOS 使用 WKWebView | `ui_webview` | `scripts/xagent/webview.lua` |
 
+## Agent 特色
+
+- **按符号读代码**。内置 CodeExplore 用 `xscan` 建立项目索引，可以按函数、类或文件名查找定义、带行号的源码和调用关系。支持 Lua、C/C++、Python、JavaScript/TypeScript、Go、Java、C# 和 Rust。
+- **一轮内使用多种工具**。Agent 边输出回复，边读取和搜索文件、批量编辑、运行命令或抓取网页，再根据工具结果继续处理。raygui 界面提供询问模式，可逐次确认需要授权的操作。
+- **长会话可以续接**。历史会话可重新打开。接近上下文上限时，Agent 会压缩发送给模型的旧内容，桌面端仍可查看原始对话记录。
+- **遵循项目约定**。Agent 读取工作区的 `AGENTS.md`，可按需加载用户或项目 `.xagent/skills/` 下的技能，并检索已保存的项目经验。
+- **通过 MCP 扩展工具**。从工作区的 `.mcp.json` 或用户的 `~/.xagent/mcp.json` 加载服务器，支持 stdio、HTTP 和 SSE，可调用服务器提供的工具并读取资源。
+- **在同一个客户端配置多个模型**。可为模型分别设置接口地址、认证和代理，支持 Anthropic Messages、OpenAI Chat Completions 和 Responses。
+
 ## 获取源码
 
 从仓库根目录执行后续的构建和运行命令。资源、脚本和本地配置均依赖当前工作目录。
