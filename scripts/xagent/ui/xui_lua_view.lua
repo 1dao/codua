@@ -223,6 +223,115 @@ function View:set_busy(busy)
     self:sync_history_selection()
 end
 
+function View:refresh_image_draft()
+    local visible = #self.images > 0
+    assert(self.image_draft:set_visible(visible))
+    assert(self.transcript_panel:set_layout_insets({bottom = visible and 56 or 0}))
+    for i, slot in ipairs(self.image_tiles) do
+        local image = self.images[i]
+        assert(slot.tile:set_visible(image ~= nil))
+        assert(slot.preview:set_image(image and image.texture))
+        if image then
+            local scale = math.min(52 / image.width, 44 / image.height)
+            local width, height = image.width * scale, image.height * scale
+            assert(slot.preview:set_bounds((58 - width) / 2, (50 - height) / 2, width, height))
+        end
+    end
+    self:layout_welcome()
+end
+
+function View:layout_image_viewer()
+    local _, _, width, height = self.image_viewer:bounds()
+    local image = self.zoomed_image
+    if image.view_width == width and image.view_height == height then return end
+    image.view_width, image.view_height = width, height
+    local scale = math.max(0, math.min((width - 48) / image.width, (height - 70) / image.height))
+    local w, h = image.width * scale, image.height * scale
+    assert(self.image_viewer_picture:set_bounds((width - w) / 2, 46 + (height - 70 - h) / 2, w, h))
+end
+
+function View:handle_image_viewer(event)
+    if not self.image_viewer then return false end
+    if self.zoomed_image then
+        if event.action == 'chat.close_image' then
+            local focus = self.zoomed_image.focus
+            self.zoomed_image = nil
+            assert(self.image_viewer:set_visible(false))
+            assert(self.image_viewer_picture:set_image(nil))
+            assert(self.body:set_visible(true))
+            assert(self.tabs:set_visible(true))
+            assert(self.window:set_shortcut('escape', {}, nil))
+            focus:focus()
+        end
+        return true
+    end
+    if self.history_prompt then return false end
+    local draft = event.action and event.action:match('^chat%.open_draft_image_([1-4])$')
+    local image, focus
+    if draft then
+        image, focus = self.images[tonumber(draft)], self.composer
+    elseif event.action == 'chat.open_message_image' then
+        image, focus = self.transcript_images[event.node_id], self.transcript
+    else
+        return false
+    end
+    if not image then return true end
+    local position, limit = self.transcript:scroll_position()
+    self.zoomed_image = {width = image.width, height = image.height, focus = focus,
+        follow = position and limit - position <= 0.5}
+    assert(self.image_viewer_picture:set_image(image.texture))
+    assert(self.body:set_visible(false))
+    assert(self.tabs:set_visible(false))
+    assert(self.image_viewer:set_visible(true))
+    assert(self.window:set_shortcut('escape', {}, 'chat.close_image'))
+    self:layout_image_viewer()
+    self.image_viewer_close:focus()
+    return true
+end
+
+function View:poll_image_paste()
+    local changed = false
+    local function status(message)
+        assert(self.window:set_text(self.ids.status, message))
+        assert(self.header:set_visible(not self.empty or message ~= ''))
+    end
+    while true do
+        local png, err = self.take_image_paste()
+        if not png then
+            if err and not self.busy then status(err) end
+            break
+        end
+        if not self.busy then
+            if #self.images == #self.image_tiles then
+                status('每条消息最多粘贴 4 张图片。')
+            else
+                local texture, width, height = self.image_texture(png)
+                if texture then
+                    self.images[#self.images + 1] = {png = png, texture = texture, width = width, height = height}
+                    status('')
+                    changed = true
+                else
+                    status('无法预览剪贴板图片。')
+                end
+            end
+        end
+    end
+    if changed then self:refresh_image_draft() end
+end
+
+function View:prompt_content(prompt)
+    if not self.images or #self.images == 0 then
+        return prompt:find('%S') and prompt or nil
+    end
+    local content = {}
+    for _, image in ipairs(self.images) do
+        content[#content + 1] = {type = 'image', source = {
+            type = 'base64', media_type = 'image/png', data = xutils.base64_encode(image.png)}}
+    end
+    if prompt:find('%S') then content[#content + 1] = {type = 'text', text = prompt} end
+    return content
+end
+
 local function reference_path(path, workspace)
     local compare_path = path
     if pathutil.is_windows then
@@ -282,6 +391,7 @@ function View:layout_welcome()
     if self.native_menu then self.native_menu:reflow() end
     local _, content_y, width = self.content:bounds()
     local _, composer_y = self.composer_panel:bounds()
+    if self.images and #self.images > 0 then composer_y = composer_y - 68 end
     local space = composer_y - content_y
     if self.welcome_width == width and self.welcome_space == space and self.welcome_empty == self.empty then return end
     self.welcome_width, self.welcome_space, self.welcome_empty = width, space, self.empty
@@ -315,9 +425,9 @@ function View:insert_starter(action)
 end
 
 function M.open(xui, items, profiles, session_token, self_test, native_theme, settings)
-    local window, set_native_theme
+    local window, set_native_theme, take_image_paste, image_texture
     if native_theme then
-        window, set_native_theme = xui.open(native_theme)
+        window, set_native_theme, take_image_paste, image_texture = xui.open(native_theme)
         assert(window, set_native_theme)
     else window = assert(xui.open(940, 650, 'Codua · Lua UI')) end
     local ids = native_theme and native_ids or lua_ids
@@ -343,6 +453,19 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     if native_theme then
         assert(view.transcript:set_tree_copy_enabled(true))
         view.transcript_panel = assert(window:find('transcript_frame'))
+        view.image_draft = assert(window:find('image_draft'))
+        view.body = assert(window:find('body'))
+        view.tabs = assert(window:find('tabs'))
+        view.image_viewer = assert(window:find('image_viewer'))
+        view.image_viewer_picture = assert(window:find('image_viewer_picture'))
+        view.image_viewer_close = assert(window:find('image_viewer_close'))
+        view.transcript_images = {}
+        view.images, view.image_tiles = {}, {}
+        view.take_image_paste, view.image_texture = take_image_paste, image_texture
+        for i = 1, 4 do
+            view.image_tiles[i] = {tile = assert(window:find('image_tile_' .. i)),
+                preview = assert(window:find('image_preview_' .. i))}
+        end
         view.welcome = assert(window:find('welcome'))
         view.welcome_actions = assert(window:find('welcome_actions'))
         view.content = assert(window:find('conversation_content'))
@@ -382,7 +505,14 @@ end
 function View:step()
     assert(self.window:step())
     if self.window:should_close() then return true end
-    if self.native_layout then self:layout_welcome() end
+    if self.native_layout then
+        if self.zoomed_image then
+            self:layout_image_viewer()
+        else
+            self:layout_welcome()
+            self:poll_image_paste()
+        end
+    end
     if self.self_test then
         assert(self.composer:set_text('中文示例 🙂'))
         assert(self.composer:get_text() == '中文示例 🙂')
@@ -403,7 +533,8 @@ function View:step()
             if event.action == 'chat.rename_save' then event.action = 'history_confirm' end
             if event.action == 'chat.rename_cancel' then event.action = 'history_cancel' end
         end
-        if self.native_layout and event.type == 'click' and event.action == 'chat.show_sidebar' then
+        if self:handle_image_viewer(event) then
+        elseif self.native_layout and event.type == 'click' and event.action == 'chat.show_sidebar' then
             local collapsed = not self.history_collapsed
             assert(self.window:set_splitter_collapsed('divider', collapsed))
             self.history_collapsed = collapsed
@@ -434,7 +565,15 @@ function View:step()
         elseif event.type == 'change' and event.id == self.ids.model then
             if not self.busy and self.profiles[event.value] then self.profile = event.value end
         elseif not self.busy and not self.request then
-            if event.action == 'new' or event.action == 'open' then
+            local remove_image = self.native_layout and event.action and event.action:match('^chat%.remove_image_([1-4])$')
+            if remove_image then
+                local index = tonumber(remove_image)
+                if self.images[index] then
+                    table.remove(self.images, index)
+                    self:refresh_image_draft()
+                end
+                self.composer:focus()
+            elseif event.action == 'new' or event.action == 'open' then
                 if event.action == 'new' or not self.native_layout or self.history_items[event.node_id] then
                     self.composer:focus()
                     self.request = {event.node_id or 'new', 'open', self.profile, ''}
@@ -449,8 +588,8 @@ function View:step()
                 self:show_conversation_actions()
             elseif event.action == 'send' or event.action == 'send_prompt' then
                 if event.action == 'send' then self.composer:focus() end
-                local prompt = assert(self.composer:get_text())
-                if prompt:find('%S') then
+                local prompt = self:prompt_content(assert(self.composer:get_text()))
+                if prompt then
                     self.request = {self.token, 'send', self.profile, prompt}
                     self:set_busy(true)
                 end
@@ -492,7 +631,7 @@ local palettes = {
         table_header = '#263A40', table_border = '#46595D', syntax = {32, 46, 54}},
 }
 
-local function append_message(rows, key, role, blocks, palette)
+local function append_message(rows, key, role, blocks, palette, images)
     if roles[role] then
         rows[#rows + 1] = {id = key .. ':role', label = roles[role], foreground = palette.accent}
     end
@@ -504,8 +643,10 @@ local function append_message(rows, key, role, blocks, palette)
             local color = span.kind == 'link' and palette.command or rgba and ('#%02X%02X%02X'):format(table.unpack(rgba))
             if color then colors[#colors + 1] = {span.first - 1, span.last, color} end
         end
+        local id = key .. ':' .. index
+        if block.image then images[id] = block.image end
         rows[#rows + 1] = {
-            id = key .. ':' .. index,
+            id = id,
             label = block.label,
             kind = block.kind,
             heading = block.heading,
@@ -518,12 +659,13 @@ local function append_message(rows, key, role, blocks, palette)
             table_columns = block.table_columns,
             table_border = block.table_columns and palette.table_border or nil,
             colors = #colors > 0 and colors or nil,
+            image = block.image and block.image.texture,
         }
     end
     rows[#rows + 1] = {id = key .. ':space', label = ''}
 end
 
-local function message_sections(role, content)
+local function message_sections(role, content, image_texture)
     local sections, parts = {}, {}
     local function flush()
         if #parts == 0 then return end
@@ -547,7 +689,18 @@ local function message_sections(role, content)
                     local value = type(block.content) == 'string' and block.content or '[结果]'
                     sections[#sections + 1] = {role = 'tool_result', rows = rich_text.tool_blocks(value)}
                 elseif block.type == 'image' then
-                    parts[#parts + 1] = '[图片]'
+                    local source = block.source
+                    local data = image_texture and type(source) == 'table' and source.type == 'base64' and source.data
+                    local png = type(data) == 'string' and #data <= 28 * 1024 * 1024 and xutils.base64_decode(data)
+                    local texture, width, height
+                    if png then texture, width, height = image_texture(png) end
+                    if texture then
+                        flush()
+                        sections[#sections + 1] = {role = role, rows = {{label = '[图片]',
+                            image = {texture = texture, width = width, height = height}}}}
+                    else
+                        parts[#parts + 1] = '[图片]'
+                    end
                 elseif type(block.text) == 'string' then
                     if role ~= 'user' or block.text:sub(1, 17) ~= '<system-reminder>' then
                         parts[#parts + 1] = block.text
@@ -576,7 +729,7 @@ function View:render_transcript(current, partial)
         local content = message.content
         local cached = self.transcript_blocks[message]
         if not cached or cached.content ~= content or cached.role ~= role then
-            cached = {content = content, role = role, sections = message_sections(role, content)}
+            cached = {content = content, role = role, sections = message_sections(role, content, self.image_texture)}
             self.transcript_blocks[message] = cached
         end
         frame[index] = cached
@@ -585,21 +738,23 @@ function View:render_transcript(current, partial)
     if not changed then return true end
 
     local generation = switching and self.transcript_generation + 1 or self.transcript_generation
-    local prefix, rows = generation .. ':', {}
+    local prefix, rows, images = generation .. ':', {}, {}
     for index, message in ipairs(frame) do
         for section_index, section in ipairs(message.sections) do
-            append_message(rows, prefix .. index .. ':' .. section_index, section.role, section.rows, palette)
+            append_message(rows, prefix .. index .. ':' .. section_index, section.role, section.rows, palette, images)
         end
     end
     if partial and partial ~= '' then
         append_message(rows, prefix .. (#messages + 1) .. ':1', 'assistant',
-            rich_text.blocks(rich_text.clean(partial, true)), palette)
+            rich_text.blocks(rich_text.clean(partial, true)), palette, images)
     end
-    local ok, err = self.transcript:set_rich_nodes(rows, switching and 'end' or 'follow')
+    local follow = self.zoomed_image and self.zoomed_image.follow
+    local ok, err = self.transcript:set_rich_nodes(rows, (switching or follow) and 'end' or 'follow')
     if ok then
         self.transcript_owner, self.transcript_generation = current, generation
         self.transcript_frame, self.transcript_partial = frame, partial
         self.transcript_palette = palette
+        self.transcript_images = images
     end
     return ok, err
 end
@@ -621,6 +776,10 @@ function View:receive(item, current, state, items)
     local streaming = state.kind == 'stream'
     if (streaming or state.kind == 'sent') and not self.sent then
         assert(self.composer:set_text(''))
+        if self.images and #self.images > 0 then
+            self.images = {}
+            self:refresh_image_draft()
+        end
     end
     self:set_busy(streaming)
     self.sent = streaming

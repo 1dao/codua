@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "images.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -44,6 +45,7 @@ static bool apply_theme(xui_window *window, const codua_theme *theme, char *erro
         {"close", XUI_STYLE_BUTTON, {.button = {theme->title, {234, 158, 160, 255}, {223, 127, 130, 255}, text, 14}}},
         {"sidebar_button", XUI_STYLE_BUTTON, {.button = {theme->sidebar, hover, pressed, text, 14}}},
         {"attach", XUI_STYLE_BUTTON, {.button = {theme->field, hover, pressed, text, 14}}},
+        {"image_hit", XUI_STYLE_BUTTON, {.button = {{0}, {255, 255, 255, 24}, {0, 0, 0, 32}, {0}, 14}}},
         {"add", XUI_STYLE_BUTTON, {.button = add}},
         {"field", XUI_STYLE_EDIT, {.edit = {theme->field, text}}},
         {"sidebar", XUI_STYLE_EDIT, {.edit = {theme->sidebar, text}}},
@@ -152,7 +154,8 @@ static int open_layout_window(lua_State *lua)
     xui_window **handle = xui_lua_window_handle(lua);
     char error[256] = {0};
     *handle = xui_window_open(940, 650, "Codua");
-    if (!*handle || !load_layout_file(*handle, error, sizeof(error)) || !apply_theme(*handle, theme, error, sizeof(error))) {
+    if (!*handle || !load_layout_file(*handle, error, sizeof(error)) ||
+        !apply_theme(*handle, theme, error, sizeof(error)) || !codua_attach_image_paste(*handle)) {
         xui_window_destroy(*handle);
         *handle = NULL;
         lua_pushnil(lua);
@@ -161,7 +164,11 @@ static int open_layout_window(lua_State *lua)
     }
     lua_pushvalue(lua, -1);
     lua_pushcclosure(lua, set_layout_theme, 1);
-    return 2;
+    lua_pushvalue(lua, -2);
+    lua_pushcclosure(lua, codua_take_image_paste, 1);
+    lua_pushvalue(lua, -3);
+    lua_pushcclosure(lua, codua_image_texture, 1);
+    return 4;
 }
 
 int luaopen_codua_native_view(lua_State *lua)

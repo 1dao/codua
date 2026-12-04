@@ -73,16 +73,43 @@ local Session = {}
 Session.__index = Session
 M.Session = Session
 
--- UI history is separate from the context mutated by compaction. Never share
--- message/block tables, and do not duplicate image payloads in the transcript.
-local function archive_message(message)
+M.IMAGE_RESUME_HINT = '[图片已省略：原会话中用户在此粘贴过一张图片，恢复会话后不再随请求发送]'
+
+local function strip_image_blocks(messages)
+    for _, message in ipairs(messages or {}) do
+        if type(message.content) == 'table' then
+            for i, block in ipairs(message.content) do
+                if block.type == 'image' then
+                    message.content[i] = {type = 'text', text = M.IMAGE_RESUME_HINT}
+                end
+            end
+        end
+    end
+end
+
+local function image_data(block)
+    local source = block.source
+    return block.type == 'image' and type(source) == 'table' and source.type == 'base64'
+        and type(source.data) == 'string' and source.data or nil
+end
+
+-- Transcript and model context own their block tables. An archived image shares
+-- only immutable strings with the live context.
+local function archive_message(message, preserve_images)
     local copy = { role = message.role, content = message.content }
     if type(message.content) == 'table' then
         copy.content = {}
         for _, block in ipairs(message.content) do
-            copy.content[#copy.content + 1] = block.type == 'image'
-                and { type = 'text', text = '[图片附件]' }
-                or assert(xutils.json_unpack(assert(xutils.json_pack(block))))
+            local archived
+            if block.type == 'image' then
+                local data = preserve_images and image_data(block)
+                archived = data and {type = 'image', source = {
+                    type = 'base64', media_type = block.source.media_type, data = data}}
+                    or {type = 'text', text = '[图片附件]'}
+            else
+                archived = assert(xutils.json_unpack(assert(xutils.json_pack(block))))
+            end
+            copy.content[#copy.content + 1] = archived
         end
     end
     return copy
@@ -116,9 +143,9 @@ function M.new(opts)
 end
 
 -- content: a plain string, or an array of content blocks (e.g. image + text).
-function Session:add_user(content)
+function Session:add_user(content, preserve_images)
     self.messages[#self.messages + 1] = { role = 'user', content = content }
-    self.transcript[#self.transcript + 1] = archive_message(self.messages[#self.messages])
+    self.transcript[#self.transcript + 1] = archive_message(self.messages[#self.messages], preserve_images)
     return self
 end
 
@@ -160,6 +187,7 @@ function Session:fork(turn)
         child.transcript = {}
         for i = 1, last do child.transcript[i] = clone(self.transcript[i]) end
         child.messages = clone(child.transcript)
+        strip_image_blocks(child.messages)
     end
     child.skill_id = self.skill_id
     child.parent_id = self.id
@@ -197,6 +225,7 @@ function Session:without_turn(turn)
     -- Rebuild from the durable transcript so a compacted summary cannot retain
     -- deleted turns. Tool calls and their results remain in the same retained turn.
     candidate.messages = clone(candidate.transcript)
+    strip_image_blocks(candidate.messages)
     if turn == 1 then candidate.title = nil; candidate:ensure_title() end
     return candidate
 end
@@ -351,6 +380,39 @@ function Session:compact(focus, on_event)
     return res
 end
 
+local function persisted_messages(messages, transcript)
+    local archived = {}
+    for _, message in ipairs(transcript) do
+        if type(message.content) == 'table' then
+            for _, block in ipairs(message.content) do
+                local data = image_data(block)
+                if data then archived[data] = true end
+            end
+        end
+    end
+    if not next(archived) then return messages end
+    -- Save each preserved image in the transcript only. Resumed model context
+    -- uses a text hint and the running session keeps the original image block.
+    local saved = table.move(messages, 1, #messages, 1, {})
+    for index, message in ipairs(messages) do
+        if type(message.content) == 'table' then
+            local content
+            for i, block in ipairs(message.content) do
+                if archived[image_data(block)] then
+                    content = content or table.move(message.content, 1, #message.content, 1, {})
+                    content[i] = {type = 'text', text = M.IMAGE_RESUME_HINT}
+                end
+            end
+            if content then
+                local copy = {}
+                for key, value in pairs(message) do copy[key] = value end
+                copy.content, saved[index] = content, copy
+            end
+        end
+    end
+    return saved
+end
+
 function Session:to_table()
     return {
         version = 2,
@@ -360,7 +422,7 @@ function Session:to_table()
         created_at = self.created_at,
         title = self.title,
         usage = self.usage,
-        messages = self.messages,
+        messages = persisted_messages(self.messages, self.transcript),
         transcript = self.transcript,
         skill_id = self.skill_id,
         parent_id = self.parent_id,
@@ -394,23 +456,6 @@ function Session:save(dir)
     return write_session(dir .. '/' .. self.id .. '.json', dir, self:to_table())
 end
 
--- Resumed sessions don't re-send historical images (heavy base64 on every
--- request, for pictures the model already saw). Each image block is replaced
--- by this text hint so the conversation stays coherent for the model.
-M.IMAGE_RESUME_HINT = '[图片已省略：原会话中用户在此粘贴过一张图片，恢复会话后不再随请求发送]'
-
-local function strip_image_blocks(messages)
-    for _, m in ipairs(messages or {}) do
-        if type(m.content) == 'table' then
-            for i, b in ipairs(m.content) do
-                if b.type == 'image' then
-                    m.content[i] = { type = 'text', text = M.IMAGE_RESUME_HINT }
-                end
-            end
-        end
-    end
-end
-
 -- Rehydrate a session from a saved file. cfg/tools/system are runtime-only and
 -- must be supplied again (they're not persisted by reference).
 function M.load(path, opts)
@@ -427,7 +472,9 @@ function M.load(path, opts)
     })
     s.messages = t.messages or {}
     s.transcript = {}
-    for _, message in ipairs(t.transcript or s.messages) do s.transcript[#s.transcript + 1] = archive_message(message) end
+    for _, message in ipairs(t.transcript or s.messages) do
+        s.transcript[#s.transcript + 1] = archive_message(message, t.transcript ~= nil)
+    end
     s.usage = t.usage or s.usage
     s.created_at = t.created_at or s.created_at
     s.title = t.title

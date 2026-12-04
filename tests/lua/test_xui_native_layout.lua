@@ -7,6 +7,12 @@ local api_log = require('xagent.llm.api_log')
 local fs = dofile('scripts/core/share/xfs.lua')
 local dir = 'tmp/xui_native_layout_' .. utils.hex_encode(assert(xnet.random_bytes(8)))
 local prompt = '原生界面\n离线测试 🙂'
+local image_data = 'iVBORw0KGgoAAAANSUhEUgAAAIAAAABgCAYAAADVenpJAAAAvUlEQVR42u3SQREAAAjDMFShA+F4AiHLowZ6qe055VYm' ..
+    'AGAEAAJAAAgAASAABIAAEAACQAAIAAEgAASAABAAAkAACAABIAAEgAAQAAJAAAgAASAABIAAEAACQAAIAAEgAASAABAAAkAACAABIAAEgAAQAA' ..
+    'JAAAgAASAABIAAEAACQAAIAAEgAASAABAAAkAACAABIAAEgAAQAAJAAAgAASAABIAAEAACQAAIAABMAMAIAASAABAAAkAACABl9MLVNoIDUr53AAAAAElFTkSuQmCC'
+local png = assert(utils.base64_decode(image_data))
+local paste_queue, transcript_height = {}, nil
+local message_image_id
 local partial, final = '已显示的片段', '完整回复'
 local app, window, turn, send, activity, button, models
 local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
@@ -121,7 +127,14 @@ return {
         local mcp_config = require('xagent.mcp.config')
         mcp_config.user_file = function() return mcp_file end
         require('xagent.core.loop').run = function(opts)
-            assert(opts.cfg.model == 'offline' and opts.messages[#opts.messages].content == prompt)
+            assert(opts.cfg.model == 'offline')
+            local content = opts.messages[#opts.messages].content
+            if calls == 0 then
+                assert(content == prompt)
+            else
+                assert(#content == 1 and content[1].type == 'image')
+                assert(content[1].source.media_type == 'image/png' and content[1].source.data == image_data)
+            end
             calls = calls + 1
             opts.on_event({type = 'text', text = partial})
             turn = coroutine.running()
@@ -133,10 +146,25 @@ return {
         end
         local open = native_view.open
         native_view.open = function(theme)
-            local set_theme
-            window, set_theme = open(theme)
+            local set_theme, take_paste, image_texture
+            window, set_theme, take_paste, image_texture = open(theme)
             assert(window, set_theme)
             return setmetatable({
+                find = function(_, id)
+                    local widget = window:find(id)
+                    if id ~= 'transcript' then return widget end
+                    return setmetatable({
+                        set_rich_nodes = function(_, rows, mode)
+                            message_image_id = nil
+                            for _, row in ipairs(rows) do
+                                if row.image then message_image_id = row.id end
+                            end
+                            return widget:set_rich_nodes(rows, mode)
+                        end,
+                    }, {__index = function(_, key)
+                        return function(_, ...) return widget[key](widget, ...) end
+                    end})
+                end,
                 show_form = show_form,
                 select_folder = function() return utils.cwd() .. '/' .. dir end,
                 popup_menu_at = function(_, items, anchor, alignment)
@@ -151,7 +179,9 @@ return {
                 end,
             }, {__index = function(_, key)
                 return function(_, ...) return window[key](window, ...) end
-            end}), set_theme
+            end}), set_theme, function()
+                return table.remove(paste_queue, 1) or take_paste()
+            end, image_texture
         end
         app = dofile('scripts/xagent/xui.lua')
         local list_sessions = sessions.list
@@ -223,7 +253,29 @@ return {
             local item = assert(sessions.list(dir)[1])
             local saved = assert(sessions.load(item.path))
             assert(saved.transcript[#saved.transcript].content == partial)
-            assert(window:set_edit_text('editor', prompt))
+            local _, _, _, height = window:find('transcript_frame'):bounds()
+            transcript_height = height
+            paste_queue = {png, png}
+            phase = 'image_draft'
+        elseif phase == 'image_draft' then
+            local _, _, width, height = window:find('image_preview_2'):bounds()
+            assert(width == 52 and height == 39)
+            local _, _, _, viewport = window:find('transcript_frame'):bounds()
+            assert(viewport < transcript_height)
+            send = {type = 'click', action = 'chat.open_draft_image_2'}
+            phase = 'draft_image_viewer'
+        elseif phase == 'draft_image_viewer' then
+            local _, _, width, height = window:find('image_viewer_picture'):bounds()
+            assert(width > 128 and math.abs(width / height - 4 / 3) < 0.001)
+            assert(window:find('image_viewer_close'):has_focus())
+            send = {type = 'shortcut', action = 'chat.close_image'}
+            phase = 'draft_image_closed'
+        elseif phase == 'draft_image_closed' then
+            assert(window:find('editor'):has_focus())
+            send = {type = 'click', action = 'chat.remove_image_1'}
+            phase = 'image_removed'
+        elseif phase == 'image_removed' then
+            assert(window:get_edit_text('editor') == '')
             send = {type = 'shortcut', action = 'send_prompt'}
             phase = 'complete'
         elseif phase == 'complete' and status == '正在生成…' then
@@ -234,7 +286,21 @@ return {
             assert(#items == 1)
             local saved = assert(sessions.load(items[1].path))
             assert(saved.transcript[#saved.transcript].content == final)
+            local archived = saved.transcript[#saved.transcript - 1].content
+            assert(archived[1].type == 'image' and archived[1].source.data == image_data)
+            assert(saved.messages[#saved.messages - 1].content[1].text == sessions.IMAGE_RESUME_HINT)
+            local raw = assert(fs.read_file(items[1].path))
+            local start = assert(raw:find(image_data, 1, true))
+            assert(not raw:find(image_data, start + #image_data, true))
             assert(window:find('history'):get_selection())
+            send = {type = 'select', action = 'chat.open_message_image', node_id = assert(message_image_id)}
+            phase = 'message_image_viewer'
+        elseif phase == 'message_image_viewer' then
+            assert(window:find('image_viewer_close'):has_focus())
+            send = {type = 'click', action = 'chat.close_image'}
+            phase = 'message_image_closed'
+        elseif phase == 'message_image_closed' then
+            assert(window:find('transcript'):has_focus())
             send = {type = 'change', id = 'search', text = 'no-match-for-fixture'}
             phase = 'filtered'
         elseif phase == 'filtered' then

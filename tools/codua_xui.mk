@@ -10,7 +10,7 @@ CODUA_RUNNER := ../tools/codua_xui_main.c
 CODUA_RUNTIME_SOURCES := $(XNET_LUA_SRC) $(XNET_DEBUG_SRC) $(XNET_UTIL_SRC) $(XNET_HTTPS_SRC) $(XNET_CRYPTO_SRC) $(RPMALLOC_SRC)
 CODUA_LAYOUT_APP := ../bin/codua.exe
 CODUA_LAYOUT_BUILD := $(BIN_DIR)/codua_build.exe
-CODUA_LAYOUT_SOURCES := ../layout/main.c ../layout/theme.c ../xui/xlua/lua_xui.c
+CODUA_LAYOUT_SOURCES := ../layout/main.c ../layout/theme.c ../layout/images.c ../xui/xlua/lua_xui.c
 CODUA_WINDOW_LIB := $(XUI_LIB_DIR)/libxui_window.a
 
 .PHONY: codua_xui codua
@@ -25,10 +25,10 @@ $(CODUA_XUI): $(CODUA_RUNNER) xlua/xnet_main.c 3rd/minilua.h $(CODUA_RUNTIME_SOU
 	$(MV) $(CODUA_XUI_BUILD) $@
 
 $(CODUA_LAYOUT_APP): $(CODUA_RUNNER) xlua/xnet_main.c 3rd/minilua.h $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CONFIG_STAMP) \
-    $(CODUA_LAYOUT_SOURCES) ../layout/theme.h ../xui/xlua/lua_xui.h $(CODUA_WINDOW_LIB) $(CODUA_XUI_RESOURCE) ../tools/codua_xui.mk | ../bin
+    $(CODUA_LAYOUT_SOURCES) ../layout/theme.h ../layout/images.h ../xui/xlua/lua_xui.h $(CODUA_WINDOW_LIB) $(CODUA_XUI_RESOURCE) ../tools/codua_xui.mk | ../bin
 	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(XNET_CFLAGS) $(XNET_DEFS) -DCODUA_LAYOUT_UI -DXUI_LUA_STATIC \
 	    -I3rd -I../xui -static -o $(CODUA_LAYOUT_BUILD) $(CODUA_RUNNER) $(CODUA_LAYOUT_SOURCES) \
-	    $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CODUA_XUI_RESOURCE) $(CODUA_WINDOW_LIB) $(SYS_LDFLAGS) $(XUI_SYSTEM_LIBS)
+	    $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CODUA_XUI_RESOURCE) $(CODUA_WINDOW_LIB) $(SYS_LDFLAGS) $(XUI_SYSTEM_LIBS) -lwindowscodecs
 	$(MV) $(CODUA_LAYOUT_BUILD) $@
 
 ../bin/codua.layout.json: ../layout/codua.layout.json | ../bin

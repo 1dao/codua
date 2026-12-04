@@ -256,7 +256,7 @@ local function update()
         reply('idle', saved and '会话已更新。' or '会话更新失败。', data)
         return
     end
-    if action ~= 'send' or not prompt:find('%S') then reply('idle'); return end
+    if action ~= 'send' or (type(prompt) == 'string' and not prompt:find('%S')) then reply('idle'); return end
 
     local cfg = window.profiles[tonumber(profile_index)]
     if not cfg or (not cfg.auth_type and (not cfg.api_key or cfg.api_key == '')) then
@@ -277,7 +277,7 @@ local function update()
             if current.cancelled then return end
             current.system = system_prompt.build({cwd = current.cwd, mcp_instructions = instructions})
             current.max_tokens = 4096
-            current:add_user(prompt)
+            current:add_user(prompt, type(prompt) == 'table')
             accepted = true
             original_messages = table.move(current.messages, 1, #current.messages, 1, {})
             original_transcript_count = #current.transcript
