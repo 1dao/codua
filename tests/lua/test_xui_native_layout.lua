@@ -37,6 +37,21 @@ return {
         })
         assert(not form_result and form_error:find('Invalid form', 1, true))
         probe:close()
+        local palette_test = assert(require('xui').open(160, 100, 'Layout theme test'))
+        assert(palette_test:load_layout([[
+            {"type":"panel","id":"root","theme":"surface","children":[
+              {"type":"button","id":"button","theme":"action"},
+              {"type":"edit","id":"field","theme":"input"}
+            ]}
+        ]]))
+        local styled, theme_error = palette_test:apply_layout_styles({{name = 'surface', color = '#203040'}})
+        assert(not styled and theme_error:find('action', 1, true))
+        assert(palette_test:apply_layout_styles({
+            {name = 'surface', color = '#203040'},
+            {name = 'action', button = {normal = '#335577'}},
+            {name = 'input', edit = {background = '#101020', text = '#DDEEFF'}},
+        }))
+        palette_test:close()
         local get_config = utils.get_config
         utils.get_config = function(name, ...)
             if name == 'XUI_FRONTEND' then return 'layout' end

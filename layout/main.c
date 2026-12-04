@@ -21,60 +21,41 @@ static bool load_layout_file(xui_window *window, char *error, size_t capacity)
     return xui_window_load_layout_file(window, path, error, capacity);
 }
 
-static bool apply_theme(xui_window *window, const codua_theme *theme)
+static bool apply_theme(xui_window *window, const codua_theme *theme, char *error, size_t capacity)
 {
-    const struct { const char *id; xui_color color; } colors[] = {
-        {"title_bar", theme->title}, {"sidebar", theme->sidebar}, {"inspector", theme->sidebar},
-        {"tab_rule", theme->tab_rule}, {"composer", theme->widgets.control.outline},
-        {"composer_fill", theme->field}, {"composer_mode_badge", theme->mode_badge},
-        {"caption", theme->heading}, {"heading", theme->heading}, {"welcome_title", theme->heading},
-        {"welcome_hint", theme->secondary}, {"composer_hint", theme->secondary}, {"composer_mode", theme->heading},
-        {"activity", theme->secondary}, {"readiness", theme->secondary},
-        {"inspector_title", theme->heading}, {"inspector_description", theme->secondary},
+    const xui_color hover = theme->mode_badge;
+    const xui_color pressed = theme->widgets.tree.selected;
+    const xui_color text = theme->heading;
+    xui_button_style add = theme->widgets.button;
+    add.text_size = 12;
+    const xui_layout_style styles[] = {
+        {"title", XUI_STYLE_COLOR, {.color = theme->title}},
+        {"sidebar", XUI_STYLE_COLOR, {.color = theme->sidebar}},
+        {"rule", XUI_STYLE_COLOR, {.color = theme->tab_rule}},
+        {"outline", XUI_STYLE_COLOR, {.color = theme->widgets.control.outline}},
+        {"field", XUI_STYLE_COLOR, {.color = theme->field}},
+        {"badge", XUI_STYLE_COLOR, {.color = theme->mode_badge}},
+        {"heading", XUI_STYLE_COLOR, {.color = theme->heading}},
+        {"secondary", XUI_STYLE_COLOR, {.color = theme->secondary}},
+        {"starter", XUI_STYLE_BUTTON, {.button = {theme->widgets.tree.hover, hover, pressed, text, 14}}},
+        {"send", XUI_STYLE_BUTTON, {.button = {theme->send, theme->send, theme->send, theme->send_text, 14}}},
+        {"title_icon", XUI_STYLE_BUTTON, {.button = {theme->title, hover, pressed, text, 14}}},
+        {"conversation_icon", XUI_STYLE_BUTTON, {.button = {theme->background, hover, pressed, text, 14}}},
+        {"close", XUI_STYLE_BUTTON, {.button = {theme->title, {234, 158, 160, 255}, {223, 127, 130, 255}, text, 14}}},
+        {"sidebar_button", XUI_STYLE_BUTTON, {.button = {theme->sidebar, hover, pressed, text, 14}}},
+        {"attach", XUI_STYLE_BUTTON, {.button = {theme->field, hover, pressed, text, 14}}},
+        {"add", XUI_STYLE_BUTTON, {.button = add}},
+        {"field", XUI_STYLE_EDIT, {.edit = {theme->field, text}}},
+        {"sidebar", XUI_STYLE_EDIT, {.edit = {theme->sidebar, text}}},
     };
-    for (size_t i = 0; i < sizeof(colors) / sizeof(*colors); ++i) {
-        if (!xui_window_set_color(window, xui_window_find(window, colors[i].id), colors[i].color)) return false;
-    }
-    const xui_button_style starter = {theme->widgets.tree.hover, theme->mode_badge,
-        theme->widgets.tree.selected, theme->heading, 14};
-    const xui_button_style send = {theme->send, theme->send, theme->send, theme->send_text, 14};
-    const char *const actions[] = {"start_project", "start_feature", "start_debug", "chat_tab"};
-    for (size_t i = 0; i < sizeof(actions) / sizeof(*actions); ++i) {
-        if (!xui_window_set_button_style(window, xui_window_find(window, actions[i]), &starter)) return false;
-    }
-    const xui_button_style title_icon = {theme->title, theme->mode_badge,
-        theme->widgets.tree.selected, theme->heading, 14};
-    const xui_button_style conversation_icon = {theme->background, theme->mode_badge,
-        theme->widgets.tree.selected, theme->heading, 14};
-    const xui_button_style close_button = {theme->title, {234, 158, 160, 255},
-        {223, 127, 130, 255}, theme->heading, 14};
-    const xui_button_style sidebar_button = {theme->sidebar, theme->mode_badge,
-        theme->widgets.tree.selected, theme->heading, 14};
-    const xui_button_style attach_button = {theme->field, theme->mode_badge,
-        theme->widgets.tree.selected, theme->heading, 14};
-    const xui_form_style form_style = {
-        theme->sidebar, theme->heading, theme->heading, theme->widgets.control.outline,
-        theme->widgets.tree.hover, theme->widgets.tree.selected, theme->widgets.tree.indicator, theme->field,
+    const xui_form_style form = {
+        theme->sidebar, text, text, theme->widgets.control.outline,
+        theme->widgets.tree.hover, pressed, theme->widgets.tree.indicator, theme->field,
     };
-    xui_button_style add_button = theme->widgets.button;
-    add_button.text_size = 12;
-    return xui_window_set_button_style(window, xui_window_find(window, "send"), &send) &&
-        xui_window_set_button_style(window, xui_window_find(window, "show_sidebar"), &title_icon) &&
-        xui_window_set_button_style(window, xui_window_find(window, "main_menu"), &title_icon) &&
-        xui_window_set_button_style(window, xui_window_find(window, "actions"), &conversation_icon) &&
-        xui_window_set_button_style(window, xui_window_find(window, "minimize"), &title_icon) &&
-        xui_window_set_button_style(window, xui_window_find(window, "maximize"), &title_icon) &&
-        xui_window_set_button_style(window, xui_window_find(window, "close"), &close_button) &&
-        xui_window_set_button_style(window, xui_window_find(window, "collapse_sidebar"), &sidebar_button) &&
-        xui_window_set_button_style(window, xui_window_find(window, "attach"), &attach_button) &&
-        xui_window_set_button_style(window, xui_window_find(window, "inspector_add"), &add_button) &&
+    return xui_window_apply_layout_styles(window, styles, ARRAYSIZE(styles), error, capacity) &&
         xui_window_set_theme(window, &theme->widgets) &&
-        xui_window_set_form_style(window, &form_style) &&
-        xui_window_set_color(window, XUI_ROOT, theme->background) &&
-        xui_window_set_edit_colors(window, xui_window_find_slot(window, "editor"), theme->field, theme->heading) &&
-        xui_window_set_edit_colors(window, xui_window_find_slot(window, "search"), theme->field, theme->heading) &&
-        xui_window_set_edit_colors(window, xui_window_find_slot(window, "inspector_detail"), theme->sidebar, theme->heading) &&
-        xui_window_set_edit_colors(window, xui_window_find_slot(window, "rename"), theme->field, theme->heading);
+        xui_window_set_form_style(window, &form) &&
+        xui_window_set_color(window, XUI_ROOT, theme->background);
 }
 
 static bool check_view(xui_window *window, const codua_theme *theme)
@@ -123,7 +104,7 @@ int codua_layout_preview(int argc, char **argv)
     }
     char error[256] = {0};
     xui_window *window = xui_window_open(940, 650, "Codua");
-    bool ok = window && load_layout_file(window, error, sizeof(error)) && apply_theme(window, theme);
+    bool ok = window && load_layout_file(window, error, sizeof(error)) && apply_theme(window, theme, error, sizeof(error));
     if (ok && self_test) {
         // Like input-method helper windows, this window is outside the host tree.
         HWND helper = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
@@ -154,7 +135,12 @@ static int set_layout_theme(lua_State *lua)
     xui_window **handle = lua_touserdata(lua, lua_upvalueindex(1));
     const codua_theme *theme = codua_theme_find(luaL_checkstring(lua, 1));
     if (!theme) return luaL_argerror(lua, 1, "expected classic, light, or dark");
-    lua_pushboolean(lua, !xui_window_closed(*handle) && apply_theme(*handle, theme));
+    char error[192] = {0};
+    lua_pushboolean(lua, !xui_window_closed(*handle) && apply_theme(*handle, theme, error, sizeof(error)));
+    if (*error) {
+        lua_pushstring(lua, error);
+        return 2;
+    }
     return 1;
 }
 
@@ -166,7 +152,7 @@ static int open_layout_window(lua_State *lua)
     xui_window **handle = xui_lua_window_handle(lua);
     char error[256] = {0};
     *handle = xui_window_open(940, 650, "Codua");
-    if (!*handle || !load_layout_file(*handle, error, sizeof(error)) || !apply_theme(*handle, theme)) {
+    if (!*handle || !load_layout_file(*handle, error, sizeof(error)) || !apply_theme(*handle, theme, error, sizeof(error))) {
         xui_window_destroy(*handle);
         *handle = NULL;
         lua_pushnil(lua);

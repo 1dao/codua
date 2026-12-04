@@ -1,32 +1,32 @@
 {"type": "panel", "id": "chat_window", "left": 0, "right": 0, "top": 0, "bottom": 0,
   "children": [
-    {"type": "panel", "id": "title_bar", "left": 0, "right": 0, "top": 0, "height": 38,
+    {"type": "panel", "id": "title_bar", "theme": "title", "left": 0, "right": 0, "top": 0, "height": 38,
       "window_title_bar": {"drag": "title_drag", "minimize": "minimize", "maximize": "maximize", "close": "close"},
       "children": [
-        {"type": "button", "id": "show_sidebar", "left": 0, "top": 0, "width": 46, "height": 38, "text": "☰", "radius": 6, "on_click": "chat.show_sidebar"},
+        {"type": "button", "id": "show_sidebar", "theme": "title_icon", "left": 0, "top": 0, "width": 46, "height": 38, "text": "☰", "radius": 6, "on_click": "chat.show_sidebar"},
         {"type": "button", "id": "workspace", "left": 50, "top": 8, "width": 105, "height": 22, "radius": 6, "on_click": "chat.workspace.pick", "text": "工作区"},
-        {"type": "label", "id": "readiness", "left": 170, "top": 0, "bottom": 0, "width": 80, "text": "ready", "size": 12},
+        {"type": "label", "id": "readiness", "theme": "secondary", "left": 170, "top": 0, "bottom": 0, "width": 80, "text": "ready", "size": 12},
         {"type": "panel", "id": "title_drag", "left": 250, "right": 190, "top": 0, "bottom": 0},
-        {"type": "button", "id": "main_menu", "right": 144, "top": 0, "width": 46, "height": 38, "text": "⋮", "radius": 6, "on_click": "chat.main_menu"},
-        {"type": "button", "id": "minimize", "right": 92, "top": 0, "width": 46, "height": 38, "text": "−", "radius": 6},
-        {"type": "button", "id": "maximize", "right": 46, "top": 0, "width": 46, "height": 38, "text": "□", "radius": 6},
-        {"type": "button", "id": "close", "right": 0, "top": 0, "width": 46, "height": 38, "text": "×", "radius": 6}
+        {"type": "button", "id": "main_menu", "theme": "title_icon", "right": 144, "top": 0, "width": 46, "height": 38, "text": "⋮", "radius": 6, "on_click": "chat.main_menu"},
+        {"type": "button", "id": "minimize", "theme": "title_icon", "right": 92, "top": 0, "width": 46, "height": 38, "text": "−", "radius": 6},
+        {"type": "button", "id": "maximize", "theme": "title_icon", "right": 46, "top": 0, "width": 46, "height": 38, "text": "□", "radius": 6},
+        {"type": "button", "id": "close", "theme": "close", "right": 0, "top": 0, "width": 46, "height": 38, "text": "×", "radius": 6}
       ]
     },
     {"type": "panel", "id": "tabs", "left": 0, "right": 0, "top": 38, "height": 40,
       "children": [
-        {"type": "button", "id": "chat_tab", "left": 6, "top": 3, "width": 180, "height": 36, "text": "新对话", "radius": 6, "on_click": "chat.chat_tab"},
-        {"type": "panel", "id": "tab_rule", "left": 0, "right": 0, "bottom": 0, "height": 1}
+        {"type": "button", "id": "chat_tab", "theme": "starter", "left": 6, "top": 3, "width": 180, "height": 36, "text": "新对话", "radius": 6, "on_click": "chat.chat_tab"},
+        {"type": "panel", "id": "tab_rule", "theme": "rule", "left": 0, "right": 0, "bottom": 0, "height": 1}
       ]
     },
     {"type": "panel", "id": "body", "left": 0, "right": 0, "top": 78, "bottom": 0,
       "children": [
-        {"type": "panel", "id": "sidebar", "left": 0, "top": 0, "bottom": 0, "width": 300,
+        {"type": "panel", "id": "sidebar", "theme": "sidebar", "left": 0, "top": 0, "bottom": 0, "width": 300,
           "children": [
-            {"type": "label", "id": "caption", "left": 15, "top": 6, "width": 102, "height": 28, "text": "历史会话", "size": 15},
-            {"type": "edit", "id": "search", "left": 12, "right": 67, "top": 38, "height": 27,
+            {"type": "label", "id": "caption", "theme": "heading", "left": 15, "top": 6, "width": 102, "height": 28, "text": "历史会话", "size": 15},
+            {"type": "edit", "id": "search", "theme": "field", "left": 12, "right": 67, "top": 38, "height": 27,
               "placeholder": "搜索会话或工作区"},
-            {"type": "button", "id": "collapse_sidebar", "right": 12, "top": 38, "width": 49, "height": 27, "text": "折叠", "radius": 6, "on_click": "chat.collapse_sidebar"},
+            {"type": "button", "id": "collapse_sidebar", "theme": "sidebar_button", "right": 12, "top": 38, "width": 49, "height": 27, "text": "折叠", "radius": 6, "on_click": "chat.collapse_sidebar"},
             {"type": "tree", "id": "history", "left": 12, "right": 12, "top": 74, "bottom": 16, "folders": true, "radius": 7, "on_select": "chat.history.open"}
           ]
         },
@@ -39,10 +39,10 @@
               "children": [
                 {"type": "panel", "id": "conversation_header", "visible": false, "left": 0, "right": 0, "top": 8, "height": 56,
                   "children": [
-                    {"type": "label", "id": "heading", "left": 0, "right": 40, "top": 0, "height": 32, "text": "新对话", "size": 16, "bold": true},
-                    {"type": "label", "id": "activity", "left": 0, "right": 96, "top": 31, "height": 24, "size": 14},
-                    {"type": "button", "id": "actions", "right": 0, "top": 2, "width": 32, "height": 28, "text": "⋮", "radius": 6, "on_click": "chat.actions"},
-                    {"type": "edit", "id": "rename", "visible": false, "left": 0, "right": 142, "top": 31, "height": 25},
+                    {"type": "label", "id": "heading", "theme": "heading", "left": 0, "right": 40, "top": 0, "height": 32, "text": "新对话", "size": 16, "bold": true},
+                    {"type": "label", "id": "activity", "theme": "secondary", "left": 0, "right": 96, "top": 31, "height": 24, "size": 14},
+                    {"type": "button", "id": "actions", "theme": "conversation_icon", "right": 0, "top": 2, "width": 32, "height": 28, "text": "⋮", "radius": 6, "on_click": "chat.actions"},
+                    {"type": "edit", "id": "rename", "theme": "field", "visible": false, "left": 0, "right": 142, "top": 31, "height": 25},
                     {"type": "button", "id": "rename_save", "visible": false, "right": 62, "top": 31, "width": 72, "height": 25, "text": "保存", "radius": 6, "on_click": "chat.rename_save"},
                     {"type": "button", "id": "rename_cancel", "visible": false, "right": 0, "top": 31, "width": 54, "height": 25, "text": "取消", "radius": 6, "on_click": "chat.rename_cancel"}
                   ]
@@ -54,51 +54,51 @@
                 },
                 {"type": "panel", "id": "welcome", "left": 0, "right": 0, "top": 88, "height": 140,
                   "children": [
-                    {"type": "label", "id": "welcome_title", "left": 0, "right": 0, "top": 0, "height": 40, "text": "从一个想法开始", "size": 26, "align": "center"},
-                    {"type": "label", "id": "welcome_hint", "left": 0, "right": 0, "top": 40, "height": 30, "text": "读懂项目、修改代码，或一起解决一个问题。", "size": 15, "align": "center"},
+                    {"type": "label", "id": "welcome_title", "theme": "heading", "left": 0, "right": 0, "top": 0, "height": 40, "text": "从一个想法开始", "size": 26, "align": "center"},
+                    {"type": "label", "id": "welcome_hint", "theme": "secondary", "left": 0, "right": 0, "top": 40, "height": 30, "text": "读懂项目、修改代码，或一起解决一个问题。", "size": 15, "align": "center"},
                     {"type": "panel", "id": "welcome_actions", "top": 99, "height": 38, "left": 0, "right": 0,
                       "children": [
-                        {"type": "button", "id": "start_project", "left": 0, "top": 0, "width": 144, "height": 38, "text": "理解项目", "radius": 9, "on_click": "chat.start_project"},
-                        {"type": "button", "id": "start_feature", "left": 154, "top": 0, "width": 144, "height": 38, "text": "实现功能", "radius": 9, "on_click": "chat.start_feature"},
-                        {"type": "button", "id": "start_debug", "left": 308, "top": 0, "width": 144, "height": 38, "text": "排查问题", "radius": 9, "on_click": "chat.start_debug"}
+                        {"type": "button", "id": "start_project", "theme": "starter", "left": 0, "top": 0, "width": 144, "height": 38, "text": "理解项目", "radius": 9, "on_click": "chat.start_project"},
+                        {"type": "button", "id": "start_feature", "theme": "starter", "left": 154, "top": 0, "width": 144, "height": 38, "text": "实现功能", "radius": 9, "on_click": "chat.start_feature"},
+                        {"type": "button", "id": "start_debug", "theme": "starter", "left": 308, "top": 0, "width": 144, "height": 38, "text": "排查问题", "radius": 9, "on_click": "chat.start_debug"}
                       ]
                     }
                   ]
                 },
-                {"type": "panel", "id": "composer", "left": 0, "right": 0, "bottom": 13, "height": 142, "radius": 17,
+                {"type": "panel", "id": "composer", "theme": "outline", "left": 0, "right": 0, "bottom": 13, "height": 142, "radius": 17,
                   "children": [
-                    {"type": "panel", "id": "composer_fill", "left": 1, "right": 1, "top": 1, "bottom": 1, "radius": 16,
+                    {"type": "panel", "id": "composer_fill", "theme": "field", "left": 1, "right": 1, "top": 1, "bottom": 1, "radius": 16,
                       "children": [
-                        {"type": "panel", "id": "composer_mode_badge", "left": 47, "top": 93, "width": 132, "height": 30, "radius": 12,
+                        {"type": "panel", "id": "composer_mode_badge", "theme": "badge", "left": 47, "top": 93, "width": 132, "height": 30, "radius": 12,
                           "children": [
-                            {"type": "label", "id": "composer_mode", "left": 0, "right": 0, "top": 0, "bottom": 0, "text": "写入 · 自动执行", "size": 14, "align": "center"}
+                            {"type": "label", "id": "composer_mode", "theme": "heading", "left": 0, "right": 0, "top": 0, "bottom": 0, "text": "写入 · 自动执行", "size": 14, "align": "center"}
                           ]
                         },
-                        {"type": "label", "id": "composer_hint", "left": 187, "right": 141, "top": 93, "height": 30, "text": "Enter 换行 · Ctrl+Enter 发送", "size": 13}
+                        {"type": "label", "id": "composer_hint", "theme": "secondary", "left": 187, "right": 141, "top": 93, "height": 30, "text": "Enter 换行 · Ctrl+Enter 发送", "size": 13}
                       ]
                     },
-                    {"type": "edit", "id": "editor", "left": 12, "right": 12, "top": 15, "height": 74,
+                    {"type": "edit", "id": "editor", "theme": "field", "left": 12, "right": 12, "top": 15, "height": 74,
                       "mode": "multiline", "scrollbar": "auto", "placeholder": "问点什么，或描述一个任务…   @ 引用文件"},
-                    {"type": "button", "id": "attach", "left": 10, "top": 94, "width": 30, "height": 30, "text": "+", "radius": 6, "on_click": "chat.attach"},
+                    {"type": "button", "id": "attach", "theme": "attach", "left": 10, "top": 94, "width": 30, "height": 30, "text": "+", "radius": 6, "on_click": "chat.attach"},
                     {"type": "select", "id": "models", "right": 53, "top": 95, "width": 102, "height": 28, "items": ["未配置模型"], "selected": 1},
-                    {"type": "button", "id": "send", "right": 12, "top": 94, "width": 32, "height": 30, "text": "↑", "radius": 9, "on_click": "chat.send"}
+                    {"type": "button", "id": "send", "theme": "send", "right": 12, "top": 94, "width": 32, "height": 30, "text": "↑", "radius": 9, "on_click": "chat.send"}
                   ]
                 }
               ]
             }
           ]
         },
-        {"type": "panel", "id": "inspector", "visible": false, "right": 0, "top": 0, "bottom": 0, "width": 274,
+        {"type": "panel", "id": "inspector", "theme": "sidebar", "visible": false, "right": 0, "top": 0, "bottom": 0, "width": 274,
           "children": [
-            {"type": "label", "id": "inspector_title", "left": 12, "top": 6, "width": 132, "height": 28},
+            {"type": "label", "id": "inspector_title", "theme": "heading", "left": 12, "top": 6, "width": 132, "height": 28},
             {"type": "button", "id": "inspector_refresh", "right": 44, "top": 6, "width": 28, "height": 28, "text": "↻", "radius": 6, "on_click": "chat.inspector_refresh"},
-            {"type": "button", "id": "inspector_add", "right": 76, "top": 6, "width": 28, "height": 28, "text": "+", "radius": 6, "on_click": "chat.inspector_add"},
+            {"type": "button", "id": "inspector_add", "theme": "add", "right": 76, "top": 6, "width": 28, "height": 28, "text": "+", "radius": 6, "on_click": "chat.inspector_add"},
             {"type": "button", "id": "inspector_action", "right": 76, "top": 6, "width": 48, "height": 28, "text": "返回", "radius": 6, "on_click": "chat.inspector_action"},
             {"type": "button", "id": "inspector_close", "right": 12, "top": 6, "width": 28, "height": 28, "text": "×", "radius": 6, "on_click": "chat.inspector_close"},
-            {"type": "label", "id": "inspector_description", "left": 12, "right": 12, "top": 38, "height": 24},
+            {"type": "label", "id": "inspector_description", "theme": "secondary", "left": 12, "right": 12, "top": 38, "height": 24},
             {"type": "tree", "id": "inspector_tree", "left": 8, "right": 8, "top": 70, "bottom": 8, "radius": 7,
              "on_select": "chat.inspector_select"},
-            {"type": "edit", "id": "inspector_detail", "left": 8, "right": 8, "top": 70, "bottom": 8, "mode": "read_only"}
+            {"type": "edit", "id": "inspector_detail", "theme": "sidebar", "left": 8, "right": 8, "top": 70, "bottom": 8, "mode": "read_only"}
           ]
         }
       ]
