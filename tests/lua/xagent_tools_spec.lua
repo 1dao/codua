@@ -152,6 +152,24 @@ spec.describe('transcript.wrap', function()
     end)
 end)
 
+spec.describe('xui directory rows', function()
+    spec.it('groups directories, sorts names and keeps their original paths', function()
+        local browser = require('xui.xlua.xui_directory')
+        local rows, paths, folders = browser.rows('/root/project/', {
+            {name = 'zzz', directory = true}, {name = 'B.txt'}, {name = 'a.txt'},
+            {name = 'ABC', directory = true}, {name = '..', directory = true},
+        }, '/root')
+        spec.equal(#rows, 5)
+        spec.equal(rows[1].label, '..')
+        spec.equal(rows[2].label, 'ABC')
+        spec.equal(rows[3].label, 'zzz')
+        spec.equal(rows[4].label, 'a.txt')
+        spec.equal(paths[rows[5].id].file, '/root/project/B.txt')
+        spec.equal(paths[folders[1]].directory, '/root')
+        spec.equal(paths[folders[2]].directory, '/root/project/ABC')
+    end)
+end)
+
 spec.describe('markdown', function()
     local P = markdown.palette
 

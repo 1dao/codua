@@ -1,4 +1,5 @@
-local xutils = require('xutils')
+local xui = require('xui')
+local directory_browser = require('xui.xlua.xui_directory')
 local xwatch = require('xwatch')
 local text = dofile('scripts/core/share/xtext.lua')
 local path = dofile('scripts/core/share/xpath.lua')
@@ -134,25 +135,15 @@ function Menu:show(page, refresh, catalog)
         id = id or tostring(#rows + 1)
         rows[#rows + 1] = {id = id, label = clean(label):gsub('[\r\n]', ' '), depth = depth}
         self.entries[id] = entry
-        if entry.directory then folder_ids[#folder_ids + 1] = id end
     end
     if page == 1 then
         local directory = self.directory or self.view.workspace
         self:watch(directory)
         description = directory
-        if directory ~= self.view.workspace then add('..', {directory = path.dirname(directory)}, 'parent') end
-        local entries = xutils.list_dir(directory)
+        local parent = directory ~= self.view.workspace and path.dirname(directory) or nil
+        local entries = xui.list_directory(directory)
         if not entries then description = '无法读取目录。' end
-        table.sort(entries or {}, function(a, b)
-            if a.dir ~= b.dir then return a.dir end
-            return a.name:lower() < b.name:lower()
-        end)
-        for _, entry in ipairs(entries or {}) do
-            if entry.name ~= '.' and entry.name ~= '..' then
-                local target = directory .. '/' .. entry.name
-                add(entry.name, entry.dir and {directory = target} or {file = target}, target)
-            end
-        end
+        rows, self.entries, folder_ids = directory_browser.rows(directory, entries, parent, clean)
     else
         local result = catalog or self.request({catalogs[page - 1], page == 3 and 'compact' or nil})
         if page == 3 then self.mcp_connecting = result[1] == 'ok' and result[2] == 'connecting' end

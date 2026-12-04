@@ -23,7 +23,12 @@ return {
     __tick_ms = 16,
     __thread_handle = dofile('scripts/core/share/xrouter.lua').handle,
     __init = function()
-        local probe = assert(require('xui').open(160, 100, 'Layout file test'))
+        local xui = require('xui')
+        local app_paths = {}
+        for _, entry in ipairs(assert(xui.list_directory('.'))) do app_paths[entry.name] = entry end
+        assert(app_paths.layout.directory and not app_paths.Makefile.directory)
+        assert(not xui.list_directory(dir))
+        local probe = assert(xui.open(160, 100, 'Layout file test'))
         local loaded, load_error = probe:load_layout_file(dir .. '/missing.layout.json')
         assert(not loaded and load_error:find('read layout file', 1, true))
         assert(probe:load_layout_file('bin/codua.layout.json'))
@@ -37,7 +42,7 @@ return {
         })
         assert(not form_result and form_error:find('Invalid form', 1, true))
         probe:close()
-        local palette_test = assert(require('xui').open(160, 100, 'Layout theme test'))
+        local palette_test = assert(xui.open(160, 100, 'Layout theme test'))
         assert(palette_test:load_layout([[
             {"type":"panel","id":"root","theme":"surface","children":[
               {"type":"button","id":"button","theme":"action"},
