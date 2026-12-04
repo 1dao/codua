@@ -69,7 +69,7 @@ return {
         probe:close()
         local palette_test = assert(xui.open(160, 100, 'Layout theme test'))
         assert(palette_test:load_layout([[
-            {"type":"panel","id":"root","theme":"surface","children":[
+            {"type":"panel","id":"root","theme":"surface","left":0,"right":0,"top":0,"bottom":0,"children":[
               {"type":"label","id":"heading","theme":"heading"},
               {"type":"button","id":"button","theme":"action"},
               {"type":"edit","id":"field","theme":"input"}
@@ -83,10 +83,11 @@ return {
             {name = 'heading', color = '#FFFFFF', text_size = 16},
             {name = 'input', edit = {background = '#203040', text = '#DDEEFF'}},
         }
-        styled, theme_error = palette_test:apply_layout_styles(styles)
-        assert(not styled and theme_error:find('surface', 1, true))
-        styles[1].color = '#203040'
         assert(palette_test:apply_layout_styles(styles))
+        assert(palette_test:step())
+        styles[1].color = '#00000000'
+        assert(palette_test:apply_layout_styles(styles))
+        assert(palette_test:step())
         assert(palette_test:apply_layout_styles({
             {name = 'surface', color = '#203040'},
             {name = 'action', button = {normal = '#335577'}},
