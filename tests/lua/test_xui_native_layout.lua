@@ -258,8 +258,13 @@ return {
             local close_x = window:find('inspector_close'):bounds()
             assert(close_x - add_x - add_width == 4)
             local ix = window:find('inspector'):bounds()
-            local x, _, width = window:find('conversation_content'):bounds()
+            local content = window:find('conversation_content')
+            local x, _, width = content:bounds()
             assert(x + width <= ix)
+            assert(window:set_splitter_position('divider', sidebar_width + 16))
+            local moved_x, _, moved_width = content:bounds()
+            assert(moved_x == x + 16 and moved_width == width - 16)
+            assert(window:set_splitter_position('divider', sidebar_width))
             send = {type = 'select', action = 'chat.inspector_select', node_id = '1'}
             phase = 'model_cancel'
         elseif phase == 'model_cancel' then

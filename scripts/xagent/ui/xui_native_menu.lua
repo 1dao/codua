@@ -17,36 +17,20 @@ end
 
 function M.new(view, theme, apply_theme, settings)
     local window = view.window
-    local conversation = assert(window:find('conversation'))
-    local x, y, width, height = conversation:bounds()
-    local cx, cy, cw, ch = view.content:bounds()
     return setmetatable({view = view, window = window, theme = theme, apply_theme = apply_theme,
         request = settings, forms = require('xagent.ui.xui_settings_forms'),
         panel = assert(window:find('inspector')), tree = assert(window:find('inspector_tree')),
-        detail_edit = assert(window:find('inspector_detail')),
-        conversation = conversation, left = cx - x, top = cy - y, right = x + width - cx - cw,
-        bottom = y + height - cy - ch}, Menu)
+        detail_edit = assert(window:find('inspector_detail')), inset = 0}, Menu)
 end
 
 function Menu:reflow()
-    if not self.page and not self.inset then return end
-    local _, _, width, height = self.conversation:bounds()
+    if not self.page and self.inset == 0 then return end
     local _, _, panel_width = self.panel:bounds()
     local inset = self.page and panel_width or 0
-    if width == self.width and height == self.height and inset == self.inset then return end
-    self.width, self.height, self.inset = width, height, inset
-    assert(self.view.content:set_bounds(self.left, self.top,
-        math.max(0, width - self.left - self.right - inset), math.max(0, height - self.top - self.bottom)))
-    if self.page then
-        self:layout_list()
-        self:layout_add()
-    end
-end
-
-function Menu:layout_list()
-    local _, _, width, height = self.panel:bounds()
-    local top = self.list_top or 70
-    assert(self.tree:set_bounds(8, top, math.max(0, width - 16), math.max(0, height - top - 8)))
+    if inset == self.inset then return end
+    assert(self.view.content:set_layout_insets({right = inset}))
+    self.inset = inset
+    if self.page then self:layout_add() end
 end
 
 function Menu:layout_add()
@@ -64,10 +48,10 @@ end
 function Menu:set_description(message)
     message = clean(message)
     assert(self.window:set_text('inspector_description', message))
-    local top = (self.page == 2 or self.page == 3) and message == '' and 40 or 70
-    if self.list_top ~= top then
-        self.list_top = top
-        self:layout_list()
+    local inset = (self.page == 2 or self.page == 3) and message == '' and 0 or 30
+    if self.list_inset ~= inset then
+        assert(self.tree:set_layout_insets({top = inset}))
+        self.list_inset = inset
     end
 end
 

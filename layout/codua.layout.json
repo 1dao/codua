@@ -96,7 +96,7 @@
             {"type": "button", "id": "inspector_action", "right": 76, "top": 6, "width": 48, "height": 28, "text": "返回", "radius": 6, "on_click": "chat.inspector_action"},
             {"type": "button", "id": "inspector_close", "right": 12, "top": 6, "width": 28, "height": 28, "text": "×", "radius": 6, "on_click": "chat.inspector_close"},
             {"type": "label", "id": "inspector_description", "theme": "secondary", "left": 12, "right": 12, "top": 38, "height": 24},
-            {"type": "tree", "id": "inspector_tree", "left": 8, "right": 8, "top": 70, "bottom": 8, "radius": 7,
+            {"type": "tree", "id": "inspector_tree", "left": 8, "right": 8, "top": 40, "bottom": 8, "radius": 7,
              "on_select": "chat.inspector_select"},
             {"type": "edit", "id": "inspector_detail", "theme": "sidebar", "left": 8, "right": 8, "top": 70, "bottom": 8, "mode": "read_only"}
           ]
