@@ -203,7 +203,8 @@ static int open_layout_window(lua_State *lua)
     lua_pushcclosure(lua, codua_take_image_paste, 1);
     lua_pushvalue(lua, -3);
     lua_pushcclosure(lua, codua_image_texture, 1);
-    return 4;
+    lua_pushcfunction(lua, codua_read_dropped_image);
+    return 5;
 }
 
 int luaopen_codua_native_view(lua_State *lua)

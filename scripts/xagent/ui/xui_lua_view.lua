@@ -218,6 +218,10 @@ function View:set_busy(busy)
         -- A selection queued after Send may already be visible in the native control.
         assert(self.model:set_value(self.profile))
     end
+    if self.native_layout then
+        assert(self.window:set_file_drop_target(not busy and 'composer' or nil))
+        if busy then self:set_file_drag(false) end
+    end
     assert(self.model:set_enabled(not busy and #self.profiles > 0))
     assert(self.reference:set_enabled(not busy))
     self:sync_history_selection()
@@ -289,31 +293,37 @@ function View:handle_image_viewer(event)
     return true
 end
 
+function View:image_status(message)
+    assert(self.window:set_text(self.ids.status, message))
+    assert(self.header:set_visible(not self.empty or message ~= ''))
+end
+
+function View:add_draft_image(bytes, media_type)
+    if #self.images >= #self.image_tiles then
+        self:image_status('每条消息最多添加 4 张图片。')
+        return false
+    end
+    local texture, width, height = self.image_texture(bytes)
+    if not texture then
+        self:image_status('无法预览图片。')
+        return false
+    end
+    self.images[#self.images + 1] = {bytes = bytes, media_type = media_type,
+        texture = texture, width = width, height = height}
+    self:image_status('')
+    return true
+end
+
 function View:poll_image_paste()
     local changed = false
-    local function status(message)
-        assert(self.window:set_text(self.ids.status, message))
-        assert(self.header:set_visible(not self.empty or message ~= ''))
-    end
     while true do
         local png, err = self.take_image_paste()
         if not png then
-            if err and not self.busy then status(err) end
+            if err and not self.busy then self:image_status(err) end
             break
         end
         if not self.busy then
-            if #self.images == #self.image_tiles then
-                status('每条消息最多粘贴 4 张图片。')
-            else
-                local texture, width, height = self.image_texture(png)
-                if texture then
-                    self.images[#self.images + 1] = {png = png, texture = texture, width = width, height = height}
-                    status('')
-                    changed = true
-                else
-                    status('无法预览剪贴板图片。')
-                end
-            end
+            changed = self:add_draft_image(png, 'image/png') or changed
         end
     end
     if changed then self:refresh_image_draft() end
@@ -326,7 +336,7 @@ function View:prompt_content(prompt)
     local content = {}
     for _, image in ipairs(self.images) do
         content[#content + 1] = {type = 'image', source = {
-            type = 'base64', media_type = 'image/png', data = xutils.base64_encode(image.png)}}
+            type = 'base64', media_type = image.media_type, data = xutils.base64_encode(image.bytes)}}
     end
     if prompt:find('%S') then content[#content + 1] = {type = 'text', text = prompt} end
     return content
@@ -346,6 +356,18 @@ local function reference_path(path, workspace)
     return path
 end
 
+function View:insert_reference(path, draft, first)
+    path = reference_path(path, self.workspace)
+    if path == '' or path:find('[%z\r\n"]') then
+        assert(self.window:set_text(self.ids.status, '文件路径含有引号或换行，无法引用。'))
+        return
+    end
+    local separator = first > 0 and not draft:sub(first, first):match('%s') and ' ' or ''
+    if not self.composer:replace_selection(separator .. '@"' .. path .. '" ') then
+        assert(self.window:set_text(self.ids.status, '无法在输入框插入文件引用。'))
+    end
+end
+
 function View:choose_reference()
     local composer = self.composer
     if not composer:focus() then return end
@@ -363,14 +385,41 @@ function View:choose_reference()
         if err then assert(self.window:set_text(self.ids.status, '无法打开文件选择窗口。')) end
         return
     end
-    path = reference_path(path, self.workspace)
-    if path == '' or path:find('[%z\r\n"]') then
-        assert(self.window:set_text(self.ids.status, '文件路径含有引号或换行，无法引用。'))
+    if not restored then
+        assert(self.window:set_text(self.ids.status, '无法在输入框插入文件引用。'))
         return
     end
-    local separator = first > 0 and not draft:sub(first, first):match('%s') and ' ' or ''
-    local inserted = restored and composer:replace_selection(separator .. '@"' .. path .. '" ')
-    if not inserted then assert(self.window:set_text(self.ids.status, '无法在输入框插入文件引用。')) end
+    self:insert_reference(path, draft, first)
+end
+
+function View:set_file_drag(over)
+    if over and not self.file_drag_hint then
+        self.file_drag_hint = assert(self.window:find('composer_hint'):get_text())
+        assert(self.window:set_text('composer_hint', '松开以添加文件'))
+        assert(self.reference:set_text('↓'))
+    elseif not over and self.file_drag_hint then
+        assert(self.window:set_text('composer_hint', self.file_drag_hint))
+        assert(self.reference:set_text('+'))
+        self.file_drag_hint = nil
+    end
+end
+
+function View:drop_file(path)
+    local extension = path:lower():match('%.([a-z]+)$')
+    if extension == 'png' or extension == 'jpg' or extension == 'jpeg' then
+        if #self.images >= #self.image_tiles then
+            self:image_status('每条消息最多添加 4 张图片。')
+            return
+        end
+        local bytes, media = self.read_dropped_image(path)
+        if not bytes then self:image_status('无法读取图片，支持 20 MiB 以内的 PNG 或 JPEG。')
+        elseif self:add_draft_image(bytes, media) then self:refresh_image_draft() end
+        return
+    end
+    local composer = self.composer
+    if not composer:focus() then return end
+    local first = composer:get_edit_selection()
+    if first ~= nil then self:insert_reference(path, assert(composer:get_text()), first) end
 end
 
 function View:show_transcript_menu(point)
@@ -425,9 +474,9 @@ function View:insert_starter(action)
 end
 
 function M.open(xui, items, profiles, session_token, self_test, native_theme, settings)
-    local window, set_native_theme, take_image_paste, image_texture
+    local window, set_native_theme, take_image_paste, image_texture, read_dropped_image
     if native_theme then
-        window, set_native_theme, take_image_paste, image_texture = xui.open(native_theme)
+        window, set_native_theme, take_image_paste, image_texture, read_dropped_image = xui.open(native_theme)
         assert(window, set_native_theme)
     else window = assert(xui.open(940, 650, 'Codua · Lua UI')) end
     local ids = native_theme and native_ids or lua_ids
@@ -462,6 +511,8 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
         view.transcript_images = {}
         view.images, view.image_tiles = {}, {}
         view.take_image_paste, view.image_texture = take_image_paste, image_texture
+        view.read_dropped_image = read_dropped_image
+        assert(window:set_file_drop_target('composer'))
         for i = 1, 4 do
             view.image_tiles[i] = {tile = assert(window:find('image_tile_' .. i)),
                 preview = assert(window:find('image_preview_' .. i))}
@@ -533,7 +584,14 @@ function View:step()
             if event.action == 'chat.rename_save' then event.action = 'history_confirm' end
             if event.action == 'chat.rename_cancel' then event.action = 'history_cancel' end
         end
-        if self:handle_image_viewer(event) then
+        if self.native_layout and event.type == 'file_drag_leave' then
+            self:set_file_drag(false)
+        elseif self.native_layout and (event.type == 'file_drag_enter' or event.type == 'file_drop') then
+            if not self.busy and not self.request and not self.history_prompt and not self.zoomed_image then
+                if event.type == 'file_drag_enter' then self:set_file_drag(true)
+                else self:drop_file(event.path) end
+            end
+        elseif self:handle_image_viewer(event) then
         elseif self.native_layout and event.type == 'click' and event.action == 'chat.show_sidebar' then
             local collapsed = not self.history_collapsed
             assert(self.window:set_splitter_collapsed('divider', collapsed))

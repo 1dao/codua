@@ -219,3 +219,34 @@ int codua_image_texture(lua_State *lua)
     lua_pushinteger(lua, height);
     return 3;
 }
+
+int codua_read_dropped_image(lua_State *lua)
+{
+    size_t length;
+    const char *path = luaL_checklstring(lua, 1, &length);
+    if (memchr(path, 0, length)) return 0;
+    wchar_t *wide = xui_utf8_to_utf16_alloc(path, length);
+    if (!wide) return 0;
+    const DWORD attributes = GetFileAttributesW(wide);
+    HANDLE file = attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)
+        ? CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL)
+        : INVALID_HANDLE_VALUE;
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    LARGE_INTEGER size;
+    const bool bounded = GetFileType(file) == FILE_TYPE_DISK && GetFileSizeEx(file, &size) &&
+        size.QuadPart > 0 && size.QuadPart <= max_image_bytes;
+    char *bytes = bounded ? malloc((size_t)size.QuadPart) : NULL;
+    DWORD read = 0;
+    const bool read_all = bytes && ReadFile(file, bytes, (DWORD)size.QuadPart, &read, NULL) &&
+        read == (DWORD)size.QuadPart;
+    CloseHandle(file);
+    const char *media = NULL;
+    if (read_all && read >= 8 && memcmp(bytes, "\x89PNG\r\n\x1a\n", 8) == 0) media = "image/png";
+    else if (read_all && read >= 3 && memcmp(bytes, "\xff\xd8\xff", 3) == 0) media = "image/jpeg";
+    if (media) lua_pushlstring(lua, bytes, read);
+    free(bytes);
+    if (!media) return 0;
+    lua_pushstring(lua, media);
+    return 2;
+}

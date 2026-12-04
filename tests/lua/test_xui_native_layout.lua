@@ -19,6 +19,7 @@ local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
 local sidebar_width
 local menu_picks = {}
 local watch_file = dir .. '/watch-fixture.txt'
+local drop_image_file = dir .. '/drop-fixture.png'
 local models_file = dir .. '/models.json'
 local mcp_file = dir .. '/mcp.json'
 local watch_id
@@ -158,8 +159,8 @@ return {
         end
         local open = native_view.open
         native_view.open = function(theme)
-            local set_theme, take_paste, image_texture
-            window, set_theme, take_paste, image_texture = open(theme)
+            local set_theme, take_paste, image_texture, read_dropped_image
+            window, set_theme, take_paste, image_texture, read_dropped_image = open(theme)
             assert(window, set_theme)
             return setmetatable({
                 find = function(_, id)
@@ -193,7 +194,7 @@ return {
                 return function(_, ...) return window[key](window, ...) end
             end}), set_theme, function()
                 return table.remove(paste_queue, 1) or take_paste()
-            end, image_texture
+            end, image_texture, read_dropped_image
         end
         app = dofile('scripts/xagent/xui.lua')
         local list_sessions = sessions.list
@@ -251,6 +252,32 @@ return {
             local content_x, _, content_width = window:find('conversation_content'):bounds()
             local row_x, _, row_width = window:find('welcome_actions'):bounds()
             assert(math.abs(row_x + row_width / 2 - content_x - content_width / 2) < 1)
+            local editor = window:find('editor')
+            assert(editor:set_text('草稿'))
+            assert(editor:set_edit_selection(#'草稿', #'草稿'))
+            send = {type = 'file_drag_enter'}
+            phase = 'file_drag_entered'
+        elseif phase == 'file_drag_entered' then
+            assert(window:find('attach'):get_text() == '↓')
+            send = {type = 'file_drop', path = utils.cwd() .. '/docs/示例 file.txt'}
+            phase = 'file_referenced'
+        elseif phase == 'file_referenced' then
+            assert(window:get_edit_text('editor') == '草稿 @"docs/示例 file.txt" ')
+            send = {type = 'file_drag_leave'}
+            phase = 'file_drag_left'
+        elseif phase == 'file_drag_left' then
+            assert(window:find('attach'):get_text() == '+')
+            fs.mkdirp(dir)
+            assert(fs.write_file(drop_image_file, png))
+            send = {type = 'file_drop', path = utils.cwd() .. '/' .. drop_image_file}
+            phase = 'image_dropped'
+        elseif phase == 'image_dropped' then
+            assert(window:find('image_remove_1'):focus())
+            assert(window:get_edit_text('editor') == '草稿 @"docs/示例 file.txt" ')
+            send = {type = 'click', action = 'chat.remove_image_1'}
+            phase = 'dropped_image_removed'
+        elseif phase == 'dropped_image_removed' then
+            assert(not window:find('image_remove_1'):focus())
             assert(window:set_edit_text('editor', prompt))
             send = {type = 'click', id = 'send', action = 'chat.send'}
             phase = 'stream'
@@ -490,6 +517,7 @@ return {
     __uninit = function()
         if app then app.__uninit() end
         os.remove(watch_file)
+        os.remove(drop_image_file)
         os.remove(models_file)
         os.remove(mcp_file)
         for _, item in ipairs(sessions.list(dir)) do os.remove(item.path) end
