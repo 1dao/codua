@@ -68,21 +68,27 @@
                 },
                 {"type": "panel", "id": "composer", "theme": "outline", "left": 0, "right": 0, "bottom": 13, "height": 142, "radius": 17,
                   "children": [
-                    {"type": "panel", "id": "composer_fill", "theme": "field", "left": 1, "right": 1, "top": 1, "bottom": 1, "radius": 16,
-                      "children": [
-                        {"type": "panel", "id": "composer_mode_badge", "theme": "badge", "left": 47, "top": 93, "width": 132, "height": 30, "radius": 12,
-                          "children": [
-                            {"type": "label", "id": "composer_mode", "theme": "heading", "left": 0, "right": 0, "top": 0, "bottom": 0, "text": "写入 · 自动执行", "size": 14, "align": "center"}
-                          ]
-                        },
-                        {"type": "label", "id": "composer_hint", "theme": "secondary", "left": 187, "right": 141, "top": 93, "height": 30, "text": "Enter 换行 · Ctrl+Enter 发送", "size": 13}
-                      ]
-                    },
+                    {"type": "panel", "id": "composer_fill", "theme": "field", "left": 1, "right": 1, "top": 1, "bottom": 1, "radius": 16},
                     {"type": "edit", "id": "editor", "theme": "field", "left": 12, "right": 12, "top": 15, "height": 74,
                       "mode": "multiline", "scrollbar": "auto", "placeholder": "问点什么，或描述一个任务…   @ 引用文件"},
-                    {"type": "button", "id": "attach", "theme": "attach", "left": 10, "top": 94, "width": 30, "height": 30, "text": "+", "radius": 6, "on_click": "chat.attach"},
-                    {"type": "select", "id": "models", "right": 53, "top": 95, "width": 102, "height": 28, "items": ["未配置模型"], "selected": 1},
-                    {"type": "button", "id": "send", "theme": "send", "right": 12, "top": 94, "width": 32, "height": 30, "text": "↑", "radius": 9, "on_click": "chat.send"}
+                    {"type": "panel", "id": "composer_toolbar", "left": 10, "right": 12, "top": 94, "height": 30, "flow": "row", "gap": 8,
+                      "children": [
+                        {"type": "button", "id": "attach", "theme": "attach", "width": 30, "radius": 6, "text": "+", "on_click": "chat.attach"},
+                        {"type": "panel", "id": "composer_status", "grow": 1,
+                          "children": [
+                            {"type": "panel", "id": "composer_mode_badge", "theme": "badge", "left": 0, "top": 0, "width": 132, "height": 30, "radius": 12,
+                              "children": [
+                                {"type": "label", "id": "composer_mode", "theme": "heading", "left": 0, "right": 0, "top": 0, "bottom": 0, "text": "写入 · 自动执行", "size": 14, "align": "center"}
+                              ]
+                            },
+                            {"type": "label", "id": "composer_hint", "theme": "secondary", "left": 140, "right": 0, "top": 0, "bottom": 0,
+                              "text": "Enter 换行 · Ctrl+Enter 发送", "size": 13}
+                          ]
+                        },
+                        {"type": "select", "id": "models", "width": 102, "height": 28, "items": ["未配置模型"], "selected": 1},
+                        {"type": "button", "id": "send", "theme": "send", "width": 32, "radius": 9, "text": "↑", "on_click": "chat.send"}
+                      ]
+                    }
                   ]
                 },
                 {"type": "panel", "id": "image_draft", "theme": "field", "visible": false, "left": 0, "right": 0, "bottom": 161, "height": 62, "radius": 12,

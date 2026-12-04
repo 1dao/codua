@@ -1,6 +1,8 @@
 #include "theme.h"
 #include "images.h"
+#include "win32.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -60,6 +62,35 @@ static bool apply_theme(xui_window *window, const codua_theme *theme, char *erro
         xui_window_set_color(window, XUI_ROOT, theme->background);
 }
 
+static bool check_toolbar_resize(xui_window *window, xui_widget_id composer)
+{
+    const xui_widget_id toolbar = xui_window_find(window, "composer_toolbar");
+    const xui_widget_id status = xui_window_find(window, "composer_status");
+    const xui_widget_id models = xui_window_find(window, "models");
+    const xui_widget_id send = xui_window_find(window, "send");
+    const HWND edit = xui_window_win32_edit(window, composer);
+    const HWND host = GetParent(edit);
+    float logical_width, logical_height;
+    RECT frame, client, native_edit;
+    if (!host || !GetWindowRect(host, &frame) || !GetClientRect(host, &client) ||
+        !xui_window_size(window, &logical_width, &logical_height) || logical_width <= 0) return false;
+    const double scale = (client.right - client.left) / (double)logical_width;
+    xui_rect before, after, bar, model_bounds, send_bounds, editor_bounds;
+    if (!xui_window_bounds(window, status, &before) ||
+        !SetWindowPos(host, NULL, 0, 0, frame.right - frame.left - lround(335 * scale),
+            frame.bottom - frame.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) ||
+        !xui_window_bounds(window, status, &after) || after.width <= 0 || after.width >= before.width ||
+        !xui_window_bounds(window, toolbar, &bar) || !xui_window_bounds(window, models, &model_bounds) ||
+        !xui_window_bounds(window, send, &send_bounds) || !xui_window_bounds(window, composer, &editor_bounds) ||
+        !GetWindowRect(edit, &native_edit)) return false;
+
+    return model_bounds.width == 102 && send_bounds.width == 32 &&
+        fabsf(send_bounds.x - model_bounds.x - model_bounds.width - 8) < 0.01f &&
+        fabsf(send_bounds.x + send_bounds.width - bar.x - bar.width) < 0.01f &&
+        native_edit.right - native_edit.left == lround(editor_bounds.width * scale) &&
+        native_edit.bottom - native_edit.top == lround(editor_bounds.height * scale);
+}
+
 static bool check_view(xui_window *window, const codua_theme *theme)
 {
     xui_theme actual_theme;
@@ -82,7 +113,7 @@ static bool check_view(xui_window *window, const codua_theme *theme)
     char *actual = xui_window_get_edit_text(window, composer);
     const bool matches = actual && strcmp(actual, draft) == 0;
     xui_window_free_text(actual);
-    return matches;
+    return matches && check_toolbar_resize(window, composer);
 }
 
 int codua_layout_preview(int argc, char **argv)
