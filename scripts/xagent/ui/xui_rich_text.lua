@@ -1,5 +1,6 @@
 local markdown = require('xagent.ui.markdown')
 local source = require('xagent.ui.source_highlighter')
+local parser = require('xui.xlua.xui_markdown')
 local text = dofile('scripts/core/share/xtext.lua')
 local M = {}
 
@@ -10,41 +11,9 @@ function M.clean(value, keep_tabs)
 end
 
 function M.blocks(value)
-    local rows = {}
-    local blocks = markdown.blocks(value)
-    local columns, separator_index
-    for index, block in ipairs(blocks) do
-        local spans = {}
-        for _, span in ipairs(block.bold_spans or {}) do
-            if span.last >= span.first then
-                spans[#spans + 1] = {span.first - 1, span.last}
-            end
-        end
-        local next_block = blocks[index + 1]
-        local header = block.cells and not block.separator and #block.cells <= 128 and
-            next_block and next_block.separator and #next_block.cells == #block.cells
-        if header then columns, separator_index = #block.cells, index + 1 end
-        if columns and block.cells and not block.separator then
-            local cells = {}
-            for column = 1, columns do
-                cells[column] = (block.cells[column] or ''):gsub('\t', ' ')
-            end
-            local label = table.concat(cells, '\t')
-            rows[#rows + 1] = {label = label, kind = 'paragraph', table_header = header, table_columns = columns,
-                bold = header and #label > 0 and {{0, #label}} or nil}
-        elseif index ~= separator_index then
-            columns = nil
-            rows[#rows + 1] = {
-                label = block.text,
-                kind = block.code and 'code' or block.bold and 'heading' or block.hr and 'rule' or 'paragraph',
-                heading = block.heading_level,
-                language = block.code and (block.code.language:match('^%s*(%S*)') or '') or nil,
-                bold = #spans > 0 and spans or nil,
-                syntax = block.code and source.tokenize(block.text, source.fence(block.code.language)) or block.syntax,
-            }
-        end
-    end
-    return rows
+    return parser.rich_rows(value, function(code, language)
+        return source.tokenize(code, source.fence(language))
+    end)
 end
 
 function M.tool_blocks(value)

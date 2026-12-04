@@ -9,6 +9,7 @@
 
 local xtext = dofile('scripts/core/share/xtext.lua')
 local source = require('xagent.ui.source_highlighter')
+local parser = require('xui.xlua.xui_markdown')
 
 local M = {}
 
@@ -71,132 +72,23 @@ local function highlight(out)
     return out
 end
 
--- Strip inline markup down to its visible text.
-local function strip_inline(s)
-    s = s:gsub('%[(.-)%]%((.-)%)', '%1')   -- [text](url) -> text
-    s = s:gsub('%*%*(.-)%*%*', '%1')       -- **bold** -> bold
-    s = s:gsub('__(.-)__', '%1')           -- __bold__ -> bold
-    s = s:gsub('`([^`]*)`', '%1')          -- `code` -> code
-    return s
-end
-
-local function styled(s, color)
-    local parts, spans, syntax, length = {}, {}, {}, 0
-    local function append(value)
-        parts[#parts + 1], length = value, length + #value
-    end
-    local function parse(fragment, depth)
-        if depth >= 8 then append(fragment); return end
-        local pos = 1
-        while pos <= #fragment do
-            local a, b, content = fragment:find('%*%*(.-)%*%*', pos)
-            local kind = 'bold'
-            local ua, ub, uc = fragment:find('__(.-)__', pos)
-            if ua and (not a or ua < a) then a, b, content = ua, ub, uc end
-            local ca, cb, cc = fragment:find('`([^`]*)`', pos)
-            if ca and (not a or ca < a) then a, b, content, kind = ca, cb, cc, 'code' end
-            local la, lb, lc = fragment:find('%[([^%[%]]+)%]%b()', pos)
-            if la and (not a or la < a) then a, b, content, kind = la, lb, lc, 'link' end
-            append(a and fragment:sub(pos, a - 1) or fragment:sub(pos))
-            if not a then break end
-            local first = length + 1
-            if kind == 'code' or kind == 'link' then
-                append(content)
-                if length >= first then
-                    syntax[#syntax + 1] = { first = first, last = length, kind = kind == 'link' and 'link' or 'string' }
-                end
-            else
-                parse(content, depth + 1)
-                spans[#spans + 1] = { first = first, last = length }
-            end
-            pos = b + 1
-        end
-    end
-    parse(s, 0)
-    return { text = table.concat(parts), color = color, bold_spans = spans, syntax = syntax }
-end
-
-local function classify(line, P, keep_code_blocks)
-    if line == '' then return { text = '', color = P.text } end
-
-    local hashes, htext = line:match('^(#+)%s+(.*)$')
-    if hashes then
-        local row = styled(htext, P.heading)
-        row.bold = true
-        row.heading_level = math.min(#hashes, 6)
-        return row
-    end
-
-    if line:match('^%s*[%-%*_]%s*[%-%*_]%s*[%-%*_][%s%-%*_]*$') then
-        return { text = '', color = P.hr, hr = true }
-    end
-
-    local q = line:match('^%s*>%s?(.*)$')
-    if q then return styled('┃ ' .. q, P.quote) end
-
-    local ind, _, rest = line:match('^(%s*)([%-%*%+])%s+(.*)$')
-    if rest then return styled(ind .. '• ' .. rest, P.bullet) end
-
-    local ind2, num, rest2 = line:match('^(%s*)(%d+[%.%)])%s+(.*)$')
-    if rest2 then return styled(ind2 .. num .. ' ' .. rest2, P.bullet) end
-
-    if line:match('^%s*|.*|%s*$') or keep_code_blocks and line:find('|', 1, true) then
-        local cells, separator = {}, true
-        local body = line:match('^%s*(.-)%s*$'):gsub('^|', ''):gsub('|$', '')
-        local start = 1
-        for index in (body .. '|'):gmatch('()|') do
-            if index > #body or body:sub(index - 1, index - 1) ~= '\\' then
-                local cell = body:sub(start, index - 1):gsub('\\|', '|')
-                start = index + 1
-                cells[#cells + 1] = strip_inline(cell:match('^%s*(.-)%s*$'))
-                if not cell:match('^%s*:?-+:?%s*$') then separator = false end
-            end
-        end
-        if not keep_code_blocks then
-            return { text = line, color = P.table, cells = cells, separator = separator }
-        end
-        local row = styled(line, P.text)
-        row.cells, row.separator = cells, separator
-        return row
-    end
-
-    return styled(line, P.text)
-end
-
-local function render_rows(text, keep_code_blocks)
-    local P = M.palette
-    local out = {}
-    local in_code = false
-    local block
-    for _, line in ipairs(xtext.split_lines(text)) do
-        local fence, info = line:match('^%s*(```+)%s*(.*)$')
-        if not fence then fence, info = line:match('^%s*(~~~+)%s*(.*)$') end
-        if fence and not in_code then
-            in_code = true
-            block = { language = info, lines = {}, fence = fence }
-            if keep_code_blocks then out[#out + 1] = {code = block} end
-        elseif in_code and fence and fence:sub(1, 1) == block.fence:sub(1, 1)
-            and #fence >= #block.fence and info == '' then
-            in_code = false
-        elseif in_code then
-            if keep_code_blocks then block.lines[#block.lines + 1] = line
-            else out[#out + 1] = code_row(block, line) end
-        else
-            out[#out + 1] = classify(line, P, keep_code_blocks)
-        end
-    end
-    if not keep_code_blocks then return highlight(out) end
-    for _, row in ipairs(out) do
-        if row.code then row.text = table.concat(row.code.lines, '\n') end
-    end
-    return out
-end
-
 -- render(text) -> list of { text, color, bg? }
-function M.render(text) return render_rows(text, false) end
+function M.render(text)
+    local out = {}
+    for _, row in ipairs(parser.parse(text, M.palette, false)) do
+        if row.code then
+            local block = {language = row.code.language, lines = {}, fence = row.code.fence}
+            for _, line in ipairs(row.code.lines) do
+                out[#out + 1] = code_row(block, line)
+            end
+        else
+            out[#out + 1] = row
+        end
+    end
+    return highlight(out)
+end
 
--- Native text views measure the original fenced code as one block.
-function M.blocks(text) return render_rows(text, true) end
+function M.blocks(text) return parser.parse(text, M.palette) end
 
 -- Recognize only the listing formats emitted by CodeExplore, Read and Grep.
 -- Prose stays literal, including unknown paths and Markdown-looking source.
@@ -253,6 +145,6 @@ function M.render_tool(text, color)
     return highlight(out)
 end
 
-M.strip_inline = strip_inline   -- exposed for tests
+M.strip_inline = parser.strip_inline
 
 return M

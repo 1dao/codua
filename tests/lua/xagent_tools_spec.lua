@@ -155,6 +155,18 @@ end)
 spec.describe('markdown', function()
     local P = markdown.palette
 
+    spec.it('produces standalone xui rows with stable IDs and UTF-8 spans', function()
+        local parser = require('xui.xlua.xui_markdown')
+        local rows = parser.rich_rows('# 标题\r\n**中🙂**\r\n~~~lua\r\nreturn 1\r\n~~~')
+        spec.equal(rows[1].kind, 'heading')
+        spec.equal(rows[2].id, '2')
+        spec.equal(rows[2].bold[1][1], 0)
+        spec.equal(rows[2].bold[1][2], #'中🙂')
+        spec.equal(rows[3].kind, 'code')
+        spec.equal(rows[3].language, 'lua')
+        spec.equal(rows[3].label, 'return 1')
+    end)
+
     spec.it('preserves source listings and Markdown tables in xui history', function()
         local rich = require('xagent.ui.xui_rich_text')
         local output = rich.tool_blocks('scripts/example.lua:9:local answer = 42\n命令输出')
