@@ -1,14 +1,11 @@
 #include "theme.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 #include <windows.h>
 #include "3rd/minilua.h"
 #include "xlua/lua_xui.h"
-#include "utils.h"
-#include "win32.h"
 
 static bool load_layout_file(xui_window *window, char *error, size_t capacity)
 {
@@ -55,6 +52,10 @@ static bool apply_theme(xui_window *window, const codua_theme *theme)
         theme->widgets.tree.selected, theme->heading, 14};
     const xui_button_style attach_button = {theme->field, theme->mode_badge,
         theme->widgets.tree.selected, theme->heading, 14};
+    const xui_form_style form_style = {
+        theme->sidebar, theme->heading, theme->heading, theme->widgets.control.outline,
+        theme->widgets.tree.hover, theme->widgets.tree.selected, theme->widgets.tree.indicator, theme->field,
+    };
     xui_button_style add_button = theme->widgets.button;
     add_button.text_size = 12;
     return xui_window_set_button_style(window, xui_window_find(window, "send"), &send) &&
@@ -68,6 +69,7 @@ static bool apply_theme(xui_window *window, const codua_theme *theme)
         xui_window_set_button_style(window, xui_window_find(window, "attach"), &attach_button) &&
         xui_window_set_button_style(window, xui_window_find(window, "inspector_add"), &add_button) &&
         xui_window_set_theme(window, &theme->widgets) &&
+        xui_window_set_form_style(window, &form_style) &&
         xui_window_set_color(window, XUI_ROOT, theme->background) &&
         xui_window_set_edit_colors(window, xui_window_find_slot(window, "editor"), theme->field, theme->heading) &&
         xui_window_set_edit_colors(window, xui_window_find_slot(window, "search"), theme->field, theme->heading) &&
@@ -176,149 +178,12 @@ static int open_layout_window(lua_State *lua)
     return 2;
 }
 
-typedef struct {
-    lua_State *lua;
-    xui_win32_form_field *fields;
-    size_t count;
-    const wchar_t *title;
-} settings_form_context;
-
-static bool save_settings_form(void *opaque, HWND dialog, bool saving)
-{
-    if (!saving) return true;
-    const settings_form_context *context = opaque;
-    lua_State *lua = context->lua;
-    lua_pushvalue(lua, 5);
-    lua_createtable(lua, (int)context->count, 0);
-    for (size_t i = 0; i < context->count; ++i) {
-        wchar_t *wide = xui_win32_form_read_value(&context->fields[i]);
-        char *value = wide ? xui_utf16_to_utf8_alloc(wide, wcslen(wide)) : NULL;
-        free(wide);
-        if (!value) {
-            lua_pop(lua, 2);
-            MessageBoxW(dialog, L"无法读取配置。", context->title, MB_OK | MB_ICONWARNING);
-            return false;
-        }
-        lua_pushstring(lua, value);
-        free(value);
-        lua_rawseti(lua, -2, (lua_Integer)i + 1);
-    }
-    const bool saved = lua_pcall(lua, 1, 1, 0) == LUA_OK && lua_isnil(lua, -1);
-    if (!saved) {
-        const char *error = lua_tostring(lua, -1);
-        wchar_t *wide = error ? xui_utf8_to_utf16_alloc(error, strlen(error)) : NULL;
-        MessageBoxW(dialog, wide ? wide : L"无法保存配置。", context->title, MB_OK | MB_ICONWARNING);
-        free(wide);
-    }
-    lua_pop(lua, 1);
-    return saved;
-}
-
-static int show_settings_form(lua_State *lua, xui_win32_form *form, const wchar_t *confirm)
-{
-    const codua_theme *theme = codua_theme_find(luaL_checkstring(lua, 1));
-    if (!theme) return luaL_argerror(lua, 1, "invalid theme");
-    luaL_checktype(lua, 2, LUA_TTABLE);
-    const char *operation = luaL_checkstring(lua, 3);
-    luaL_checktype(lua, 5, LUA_TFUNCTION);
-    for (size_t i = 0; i < form->field_count; ++i) {
-        lua_rawgeti(lua, 2, (lua_Integer)i + 1);
-        luaL_checktype(lua, -1, LUA_TSTRING);
-        lua_pop(lua, 1);
-    }
-    bool ready = true;
-    for (size_t i = 0; i < form->field_count; ++i) {
-        lua_rawgeti(lua, 2, (lua_Integer)i + 1);
-        size_t length;
-        const char *value = lua_tolstring(lua, -1, &length);
-        form->fields[i].value = xui_utf8_to_utf16_alloc(value, length);
-        lua_pop(lua, 1);
-        form->fields[i].height = 27;
-        ready = ready && form->fields[i].value;
-    }
-    settings_form_context context = {lua, form->fields, form->field_count, form->title};
-    form->preview = save_settings_form;
-    form->context = &context;
-    const xui_win32_form_style style = {
-        theme->sidebar, theme->heading, theme->heading, theme->widgets.control.outline,
-        theme->widgets.tree.hover, theme->widgets.tree.selected, theme->widgets.tree.indicator,
-        {theme->sidebar, theme->field, theme->widgets.control.outline},
-    };
-    HWND owner = GetActiveWindow();
-    const INT_PTR result = ready ? xui_win32_form_show(owner, form, &style) : -1;
-    const bool confirmed = result == IDRETRY && confirm &&
-        MessageBoxW(owner, confirm, form->title, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
-    for (size_t i = 0; i < form->field_count; ++i) free((void *)form->fields[i].value);
-    if (result == -1) {
-        lua_pushnil(lua);
-        lua_pushliteral(lua, "无法打开配置窗口。");
-        return 2;
-    }
-    if (confirmed) lua_pushstring(lua, operation);
-    else if (result == IDOK) lua_pushliteral(lua, "saved");
-    else lua_pushnil(lua);
-    return 1;
-}
-
-static int edit_model(lua_State *lua)
-{
-    const char *operation = luaL_checkstring(lua, 3);
-    const bool has_token = lua_toboolean(lua, 4);
-    const bool adding = strcmp(operation, "add") == 0;
-    const bool remove = strcmp(operation, "delete") == 0;
-    const bool restore = strcmp(operation, "restore") == 0;
-    static const xui_win32_form_option protocols[] = {
-        {L"自动识别", L""},
-        {L"OpenAI (Chat Completions)", L"openai"},
-        {L"OpenAI (Responses)", L"responses"},
-        {L"Anthropic (Messages)", L"anthropic"},
-    };
-    xui_win32_form_field fields[] = {
-        {.label = L"显示名称（可选）", .style = ES_AUTOHSCROLL},
-        {.label = L"服务地址", .style = ES_AUTOHSCROLL},
-        {.label = L"模型 ID", .style = ES_AUTOHSCROLL},
-        {.label = L"协议", .options = protocols, .option_count = ARRAYSIZE(protocols)},
-        {.label = has_token ? L"Token（留空保留现有凭据）" : L"Token（可选）",
-            .style = ES_AUTOHSCROLL | ES_PASSWORD},
-        {.label = L"代理（留空继承，direct 直连）", .style = ES_AUTOHSCROLL},
-    };
-    xui_win32_form form = {
-        .title = adding ? L"新增模型" : L"编辑模型",
-        .fields = fields, .field_count = ARRAYSIZE(fields), .accept = L"保存", .cancel = L"取消",
-        .alternate = remove ? L"删除模型" : restore ? L"恢复配置" : NULL,
-    };
-    return show_settings_form(lua, &form, remove ? L"删除此模型配置？" : L"恢复配置文件中的模型设置？");
-}
-
-static int edit_mcp(lua_State *lua)
-{
-    const bool adding = strcmp(luaL_checkstring(lua, 3), "add") == 0;
-    const bool has_secrets = lua_toboolean(lua, 4);
-    static const xui_win32_form_option transports[] = {
-        {L"HTTP", L"http"}, {L"SSE", L"sse"}, {L"stdio", L"stdio"},
-    };
-    xui_win32_form_field fields[] = {
-        {.label = L"名称", .style = ES_AUTOHSCROLL},
-        {.label = L"传输方式", .options = transports, .option_count = ARRAYSIZE(transports)},
-        {.label = L"服务地址或命令", .style = ES_AUTOHSCROLL},
-        {.label = L"命令参数 JSON", .style = ES_AUTOHSCROLL},
-        {.label = has_secrets ? L"环境变量 / 请求头（留空保留）" : L"环境变量 / 请求头 JSON",
-            .style = ES_AUTOHSCROLL | ES_PASSWORD},
-    };
-    xui_win32_form form = {
-        .title = adding ? L"新增 MCP 服务器" : L"编辑 MCP 服务器",
-        .fields = fields, .field_count = ARRAYSIZE(fields), .accept = L"保存并加载", .cancel = L"取消",
-        .alternate = adding ? NULL : L"删除服务器",
-    };
-    return show_settings_form(lua, &form, L"删除此 MCP 服务器？");
-}
-
 int luaopen_codua_native_view(lua_State *lua)
 {
     luaL_requiref(lua, "xui", luaopen_xui, 0);
     lua_pop(lua, 1);
     static const luaL_Reg methods[] = {
-        {"open", open_layout_window}, {"edit_model", edit_model}, {"edit_mcp", edit_mcp}, {NULL, NULL},
+        {"open", open_layout_window}, {NULL, NULL},
     };
     luaL_newlib(lua, methods);
     return 1;

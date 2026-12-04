@@ -368,8 +368,7 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
             if not set_native_theme(theme) then return false end
             return view:render_transcript(view.transcript_owner, view.transcript_partial)
         end
-        view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, apply_theme, settings,
-            xui.edit_model, xui.edit_mcp)
+        view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, apply_theme, settings)
     end
     if #profiles == 0 then assert(view.model:set_enabled(false)) end
     assert(window:set_shortcut('enter', {'primary'}, 'send_prompt', ids.composer))

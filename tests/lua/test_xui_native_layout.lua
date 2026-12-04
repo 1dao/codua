@@ -32,6 +32,10 @@ return {
         assert(probe:set_splitter_position('divider', 265))
         loaded, load_error = probe:load_layout_file('bin/codua.layout.json')
         assert(not loaded and load_error:find('already has a layout', 1, true))
+        local form_result, form_error = probe:show_form({
+            title = 'Invalid', accept = 'OK', cancel = 'Cancel', fields = {{label = 'Missing callback'}},
+        })
+        assert(not form_result and form_error:find('Invalid form', 1, true))
         probe:close()
         local get_config = utils.get_config
         utils.get_config = function(name, ...)
@@ -51,26 +55,43 @@ return {
             end
             return profiles
         end
-        native_view.edit_model = function(theme, values, operation, has_token, save)
-            assert(theme == 'classic' and values[5] == '')
+        local function show_form(_, form, save)
+            local values = {}
+            for i, field in ipairs(form.fields) do values[i] = field.value end
+            local is_model = #form.fields == 6
+            local secret = form.fields[5]
+            assert(secret.password and secret.value == '')
+            if not is_model then
+                assert(#form.fields == 5 and form.fields[2].options[1].value == 'http')
+                if phase == 'mcp_add' then
+                    assert(not form.alternate and values[2] == 'http')
+                    assert(save({'fixture_mcp', 'http', '', '[]', ''}))
+                    assert(not save({'fixture_mcp', 'http', 'http://127.0.0.1:1/mcp', '[]', ''}))
+                    return 'accepted'
+                end
+                assert(phase == 'mcp_delete' and form.confirm_alternate and values[1] == 'fixture_mcp')
+                return 'alternate'
+            end
+            assert(form.fields[4].options[3].value == 'responses')
+            local has_token = secret.label:find('留空保留', 1, true)
             if phase == 'model_cancel' then
-                assert(operation == '' and values[3] == 'offline' and has_token)
+                assert(not form.alternate and values[3] == 'offline' and has_token)
                 return
             elseif phase == 'model_add' then
-                assert(operation == 'add' and not has_token)
+                assert(form.title == '新增模型' and not has_token)
                 assert(save({'', 'https://', '', '', '', ''}))
                 assert(not save({'测试模型', ' http://127.0.0.1:1/v1 ', ' test-model ', '', 'fixture-key',
                     'http://user:fixture-pass@localhost:8080'}))
             elseif phase == 'model_edit' then
-                assert(operation == 'delete' and values[3] == 'test-model' and has_token)
+                assert(form.confirm_alternate and values[3] == 'test-model' and has_token)
                 assert(values[6] == 'http://user:***@localhost:8080')
                 values[1], values[3] = '改名', 'edited-model'
                 assert(not save(values))
             else
-                assert(phase == 'model_delete' and operation == 'delete' and values[3] == 'edited-model')
-                return 'delete'
+                assert(phase == 'model_delete' and form.alternate == '删除模型' and values[3] == 'edited-model')
+                return 'alternate'
             end
-            return 'saved'
+            return 'accepted'
         end
         require('xagent.mcp.bootstrap').bootstrap = function(cwd)
             if not startup_mcp then startup_mcp = cwd end
@@ -79,16 +100,6 @@ return {
         end
         local mcp_config = require('xagent.mcp.config')
         mcp_config.user_file = function() return mcp_file end
-        native_view.edit_mcp = function(_, values, operation, _, save)
-            if phase == 'mcp_add' then
-                assert(operation == 'add' and values[2] == 'http')
-                assert(save({'fixture_mcp', 'http', '', '[]', ''}))
-                assert(not save({'fixture_mcp', 'http', 'http://127.0.0.1:1/mcp', '[]', ''}))
-                return 'saved'
-            end
-            assert(phase == 'mcp_delete' and operation == 'delete' and values[1] == 'fixture_mcp')
-            return 'delete'
-        end
         require('xagent.core.loop').run = function(opts)
             assert(opts.cfg.model == 'offline' and opts.messages[#opts.messages].content == prompt)
             calls = calls + 1
@@ -106,6 +117,7 @@ return {
             window, set_theme = open(theme)
             assert(window, set_theme)
             return setmetatable({
+                show_form = show_form,
                 select_folder = function() return utils.cwd() .. '/' .. dir end,
                 popup_menu_at = function(_, items, anchor, alignment)
                     local pick = assert(table.remove(menu_picks, 1))

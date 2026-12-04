@@ -15,13 +15,13 @@ local function clean(value)
     return text.valid_utf8(tostring(value or '')):gsub('%z', '�')
 end
 
-function M.new(view, theme, apply_theme, settings, edit_model, edit_mcp)
+function M.new(view, theme, apply_theme, settings)
     local window = view.window
     local conversation = assert(window:find('conversation'))
     local x, y, width, height = conversation:bounds()
     local cx, cy, cw, ch = view.content:bounds()
     return setmetatable({view = view, window = window, theme = theme, apply_theme = apply_theme,
-        request = settings, edit_model = assert(edit_model), edit_mcp = assert(edit_mcp),
+        request = settings, forms = require('xagent.ui.xui_settings_forms'),
         panel = assert(window:find('inspector')), tree = assert(window:find('inspector_tree')),
         detail_edit = assert(window:find('inspector_detail')),
         conversation = conversation, left = cx - x, top = cy - y, right = x + width - cx - cw,
@@ -239,7 +239,7 @@ function Menu:open_model(key)
     end
     local active_key = self:active_model_key()
     local result
-    local outcome, error_message = self.edit_model(self.theme, values, operation, has_token, function(fields)
+    local outcome, error_message = self.forms.edit_model(self.window, values, operation, has_token, function(fields)
         for i, value in ipairs(fields) do fields[i] = value:match('^%s*(.-)%s*$') end
         result = self.request({key and 'model-save' or 'model-add', key or '',
             fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], active_key, 'form'})
@@ -277,7 +277,7 @@ function Menu:open_mcp(key)
     end
     local profile = tostring(self.view.profile)
     local result
-    local outcome, error_message = self.edit_mcp(self.theme, values, key and 'delete' or 'add', has_secrets,
+    local outcome, error_message = self.forms.edit_mcp(self.window, values, key and 'delete' or 'add', has_secrets,
         function(fields)
             for i, value in ipairs(fields) do fields[i] = value:match('^%s*(.-)%s*$') end
             result = self.request({'mcp-save', key or '', fields[1], fields[2], fields[3], fields[4], fields[5], profile})
