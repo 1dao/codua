@@ -24,48 +24,6 @@ static bool load_layout_file(xui_window *window, char *error, size_t capacity)
     return xui_window_load_layout_file(window, path, error, capacity);
 }
 
-static bool load_view(xui_window *window, char *error, size_t capacity)
-{
-    if (!load_layout_file(window, error, capacity)) return false;
-
-    const xui_widget_id sidebar = xui_window_find(window, "sidebar");
-    const xui_widget_id divider = xui_window_find(window, "divider");
-    const xui_widget_id conversation = xui_window_find(window, "conversation");
-    const xui_widget_id editor = xui_window_find_slot(window, "editor");
-    const xui_widget_id search = xui_window_find_slot(window, "search");
-    xui_rect sidebar_bounds, divider_bounds;
-    if (!xui_window_bounds(window, sidebar, &sidebar_bounds) ||
-        !xui_window_bounds(window, divider, &divider_bounds)) {
-        snprintf(error, capacity, "The Codua layout requires sidebar and divider panels");
-        return false;
-    }
-    const xui_window_splitter splitter = {
-        .axis = XUI_SPLIT_X, .size = divider_bounds.width, .first_min = 240, .second_min = 350,
-    };
-    const xui_edit_options prompt = {"问点什么，或描述一个任务…   @ 引用文件", XUI_EDIT_SCROLLBAR_AUTO};
-    const xui_edit_options query = {.placeholder = "搜索会话或工作区"};
-    const xui_window_title_bar title_bar = {
-        .drag = xui_window_find(window, "title_drag"),
-        .minimize = xui_window_find(window, "minimize"),
-        .maximize = xui_window_find(window, "maximize"),
-        .close = xui_window_find(window, "close"),
-    };
-    if (!xui_window_attach_splitter(window, divider, sidebar, conversation, &splitter, sidebar_bounds.width) ||
-        !xui_window_attach_edit_with_options(window, editor, "", XUI_EDIT_MULTILINE, &prompt) ||
-        !xui_window_attach_edit_with_options(window, search, "", XUI_EDIT_SINGLE_LINE, &query) ||
-        !xui_window_set_visible(window, xui_window_find(window, "inspector"), false) ||
-        !xui_window_set_visible(window, xui_window_find(window, "rename"), false) ||
-        !xui_window_set_visible(window, xui_window_find(window, "rename_save"), false) ||
-        !xui_window_set_visible(window, xui_window_find(window, "rename_cancel"), false) ||
-        !xui_window_set_visible(window, xui_window_find(window, "conversation_header"), false) ||
-        !xui_window_set_visible(window, xui_window_find(window, "transcript_frame"), false) ||
-        !xui_window_set_title_bar(window, &title_bar)) {
-        snprintf(error, capacity, "Could not initialize the Codua layout controls");
-        return false;
-    }
-    return true;
-}
-
 static bool apply_theme(xui_window *window, const codua_theme *theme)
 {
     const struct { const char *id; xui_color color; } colors[] = {
@@ -163,7 +121,7 @@ int codua_layout_preview(int argc, char **argv)
     }
     char error[256] = {0};
     xui_window *window = xui_window_open(940, 650, "Codua");
-    bool ok = window && load_view(window, error, sizeof(error)) && apply_theme(window, theme);
+    bool ok = window && load_layout_file(window, error, sizeof(error)) && apply_theme(window, theme);
     if (ok && self_test) {
         // Like input-method helper windows, this window is outside the host tree.
         HWND helper = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
@@ -206,7 +164,7 @@ static int open_layout_window(lua_State *lua)
     xui_window **handle = xui_lua_window_handle(lua);
     char error[256] = {0};
     *handle = xui_window_open(940, 650, "Codua");
-    if (!*handle || !load_view(*handle, error, sizeof(error)) || !apply_theme(*handle, theme)) {
+    if (!*handle || !load_layout_file(*handle, error, sizeof(error)) || !apply_theme(*handle, theme)) {
         xui_window_destroy(*handle);
         *handle = NULL;
         lua_pushnil(lua);
