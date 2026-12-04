@@ -35,6 +35,22 @@ return {
         for _, entry in ipairs(assert(xui.list_directory('.'))) do app_paths[entry.name] = entry end
         assert(app_paths.layout.directory and not app_paths.Makefile.directory)
         assert(not xui.list_directory(dir))
+        local scroll_probe = assert(xui.open(210, 150, 'Scroll panel test'))
+        assert(scroll_probe:load_layout([[
+            {"type":"panel","id":"page","width":180,"height":120,"flow":"column","scroll":"vertical","gap":8,
+              "children":[{"type":"label","id":"heading","height":120,"text":"Settings"},
+                          {"type":"edit","id":"field","height":28}]}
+        ]]))
+        local page, field = assert(scroll_probe:find('page')), assert(scroll_probe:find('field'))
+        local position, limit = page:scroll_position()
+        assert(position == 0 and limit == 36 and not field:focus())
+        assert(page:scroll_to(limit))
+        local _, field_y, field_width, field_height = field:bounds()
+        assert(field_y == 92 and field_width == 168 and field_height == 28 and field:focus())
+        assert(field:set_text('滚动后的原生编辑框') and field:get_text() == '滚动后的原生编辑框')
+        assert(scroll_probe:step())
+        assert(page:scroll_to(0) and not field:focus())
+        scroll_probe:close()
         local probe = assert(xui.open(160, 100, 'Layout file test'))
         local loaded, load_error = probe:load_layout_file(dir .. '/missing.layout.json')
         assert(not loaded and load_error:find('read layout file', 1, true))
