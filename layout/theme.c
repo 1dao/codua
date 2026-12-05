@@ -176,7 +176,7 @@ static codua_palette decode_palette(json_val *object)
     return palette;
 }
 
-static bool write_palettes(const wchar_t *path, json_val *root, json_val *palettes)
+static bool write_theme_metadata(const wchar_t *path, json_val *root, const char *name, json_val *value)
 {
     if (!json_is_obj(root)) return false;
     json_val empty = {.type = JSON_OBJECT};
@@ -185,9 +185,9 @@ static bool write_palettes(const wchar_t *path, json_val *root, json_val *palett
     if (!metadata) metadata = &empty;
 
     json_val metadata_key = json_string("metadata");
-    json_val palettes_key = json_string("codua_palettes");
+    json_val key = json_string(name);
     json_member *root_storage = NULL, *metadata_storage = NULL;
-    bool ok = set_member(metadata, &palettes_key, palettes, &metadata_storage) &&
+    bool ok = set_member(metadata, &key, value, &metadata_storage) &&
         (metadata != &empty || set_member(root, &metadata_key, metadata, &root_storage));
     size_t len;
     char *text = ok ? json_write_pretty(root, &len) : NULL;
@@ -259,7 +259,8 @@ static bool save_palette(const char *name, const codua_palette *palette)
     json_val key = json_string(name);
     json_member *storage = NULL;
     bool ok = json_is_obj(root) && json_is_obj(palettes) &&
-        set_member(palettes, &key, &encoded.object, &storage) && write_palettes(path, root, palettes);
+        set_member(palettes, &key, &encoded.object, &storage) &&
+        write_theme_metadata(path, root, "codua_palettes", palettes);
     free(storage);
     json_doc_free(document);
     unlock_palette_file(lock);
@@ -291,12 +292,44 @@ codua_theme codua_theme_load(const codua_theme *defaults)
     if (!palettes && json_is_obj(root)) {
         read_legacy_palettes(&legacy);
         palettes = &legacy.object;
-        if (lock && json_obj_size(palettes)) write_palettes(path, root, palettes);
+        if (lock && json_obj_size(palettes)) write_theme_metadata(path, root, "codua_palettes", palettes);
     }
     const codua_palette palette = decode_palette(json_obj_get(palettes, defaults->name));
     json_doc_free(document);
     unlock_palette_file(lock);
     return with_palette(defaults, &palette);
+}
+
+const codua_theme *codua_theme_preferred(const codua_theme *fallback)
+{
+    wchar_t path[32768];
+    if (!codua_layout_path(path, ARRAYSIZE(path))) return fallback;
+    json_doc *document = read_layout(path);
+    json_val *metadata = json_obj_get(json_doc_get_root(document), "metadata");
+    json_val *saved = json_obj_get(metadata, "codua_theme");
+    const codua_theme *theme = NULL;
+    for (size_t i = 0; i < ARRAYSIZE(themes); ++i) {
+        if (json_equals_str(saved, themes[i].name)) {
+            theme = &themes[i];
+            break;
+        }
+    }
+    json_doc_free(document);
+    return theme ? theme : fallback;
+}
+
+bool codua_theme_save_choice(const codua_theme *theme)
+{
+    wchar_t path[32768];
+    if (!codua_layout_path(path, ARRAYSIZE(path))) return false;
+    HANDLE lock = lock_palette_file();
+    if (!lock) return false;
+    json_doc *document = read_layout(path);
+    json_val name = json_string(theme->name);
+    const bool ok = write_theme_metadata(path, json_doc_get_root(document), "codua_theme", &name);
+    json_doc_free(document);
+    unlock_palette_file(lock);
+    return ok;
 }
 
 typedef struct {

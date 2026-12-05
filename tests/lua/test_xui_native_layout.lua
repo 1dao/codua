@@ -185,9 +185,10 @@ return {
             return {stop_reason = 'end_turn', usage = {}}
         end
         local open = native_view.open
-        native_view.open = function(theme)
-            local set_theme, take_paste, image_texture, read_dropped_image
-            window, set_theme, take_paste, image_texture, read_dropped_image = open(theme)
+        native_view.open = function(theme, restore_theme)
+            assert(restore_theme)
+            local set_theme, take_paste, image_texture, read_dropped_image, effective_theme
+            window, set_theme, take_paste, image_texture, read_dropped_image, effective_theme = open(theme)
             assert(window, set_theme)
             return setmetatable({
                 find = function(_, id)
@@ -216,6 +217,7 @@ return {
                 popup_menu_at = function(_, items, anchor, alignment)
                     local pick = assert(table.remove(menu_picks, 1))
                     assert(anchor == pick[1] and alignment == 'right' and #items == pick[2])
+                    if pick[4] then assert(items[pick[4]].checked) end
                     return pick[3]
                 end,
                 poll_event = function()
@@ -225,13 +227,16 @@ return {
                 end,
             }, {__index = function(_, key)
                 return function(_, ...) return window[key](window, ...) end
-            end}), function(theme_name)
-                if theme_name then return set_theme(theme_name) end
+            end}), function(theme_name, save_theme)
+                if theme_name then
+                    assert(save_theme)
+                    return set_theme(theme_name)
+                end
                 palette_opened = true
                 return true
             end, function()
                 return table.remove(paste_queue, 1) or take_paste()
-            end, image_texture, read_dropped_image
+            end, image_texture, read_dropped_image, effective_theme
         end
         app = dofile('scripts/xagent/xui.lua')
         local list_sessions = sessions.list
@@ -510,7 +515,7 @@ return {
             assert(theme.control.outline == '#685260FF' and theme.tree.selected == '#564151FF')
             assert(theme.tree.text_selection == selection_color)
             assert(code_background == '#382D35')
-            menu_picks = {{'main_menu', 5, 5}, {'main_menu', 4, 4}}
+            menu_picks = {{'main_menu', 5, 5}, {'main_menu', 4, 4, 1}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'palette'
         elseif phase == 'palette' then

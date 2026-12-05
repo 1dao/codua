@@ -335,8 +335,11 @@ function Menu:handle(event)
                 local ok, message = self.apply_theme()
                 if not ok then self.view:image_status(message or '无法编辑当前配色。') end
             elseif index then
+                local previous = self.theme
                 self.theme = themes[index][1]
-                assert(self.apply_theme(self.theme))
+                local ok, message = self.apply_theme(self.theme)
+                if not ok then self.theme = previous end
+                if message or not ok then self.view:image_status(message or '无法切换主题。') end
             end
         elseif choice then
             self.directory = nil

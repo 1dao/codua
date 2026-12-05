@@ -503,8 +503,11 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     end
     local window, set_native_theme, take_image_paste, image_texture, read_dropped_image
     if native_theme then
-        window, set_native_theme, take_image_paste, image_texture, read_dropped_image = xui.open(native_theme)
+        local restored_theme
+        window, set_native_theme, take_image_paste, image_texture, read_dropped_image, restored_theme =
+            xui.open(native_theme, true)
         assert(window, set_native_theme)
+        native_theme = restored_theme or native_theme
     else window = assert(xui.open(940, 650, 'Codua · Lua UI')) end
     local function apply_selection_color()
         if selection_color then assert(window:set_theme({tree = {text_selection = selection_color}})) end
@@ -572,9 +575,10 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     if native_theme then
         local function apply_theme(theme)
             if not theme then return set_native_theme() end
-            if not set_native_theme(theme) then return false end
+            local ok, message = set_native_theme(theme, true)
+            if not ok then return false, message end
             apply_selection_color()
-            return view:render_transcript(view.transcript_owner, view.transcript_partial)
+            return view:render_transcript(view.transcript_owner, view.transcript_partial), message
         end
         view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, apply_theme, settings)
     end

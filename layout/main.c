@@ -189,7 +189,11 @@ static int set_layout_theme(lua_State *lua)
             if (!defaults) return luaL_argerror(lua, 1, "expected classic, light, or dark");
             const codua_theme theme = codua_theme_load(defaults);
             ok = apply_theme(*handle, &theme, error, sizeof(error));
-            if (ok) *current = theme;
+            if (ok) {
+                *current = theme;
+                if (lua_toboolean(lua, 2) && !codua_theme_save_choice(defaults))
+                    snprintf(error, sizeof(error), "主题已切换，但无法保存到布局文件。");
+            }
         }
     }
     lua_pushboolean(lua, ok);
@@ -205,6 +209,7 @@ static int open_layout_window(lua_State *lua)
     const char *theme_name = luaL_optstring(lua, 1, "classic");
     const codua_theme *defaults = codua_theme_find(theme_name);
     if (!defaults) return luaL_argerror(lua, 1, "expected classic, light, or dark");
+    if (lua_toboolean(lua, 2)) defaults = codua_theme_preferred(defaults);
     xui_window **handle = xui_lua_window_handle(lua);
     char error[256] = {0};
     *handle = xui_window_open(940, 650, "Codua");
@@ -226,7 +231,8 @@ static int open_layout_window(lua_State *lua)
     lua_pushvalue(lua, -3);
     lua_pushcclosure(lua, codua_image_texture, 1);
     lua_pushcfunction(lua, codua_read_dropped_image);
-    return 5;
+    lua_pushstring(lua, theme.name);
+    return 6;
 }
 
 int luaopen_codua_native_view(lua_State *lua)

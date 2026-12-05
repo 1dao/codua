@@ -13,6 +13,8 @@ typedef struct {
 const codua_theme *codua_theme_find(const char *name);
 bool codua_layout_path(wchar_t *path, size_t capacity);
 codua_theme codua_theme_load(const codua_theme *defaults);
+const codua_theme *codua_theme_preferred(const codua_theme *fallback);
+bool codua_theme_save_choice(const codua_theme *theme);
 
 typedef bool (*codua_apply_theme_fn)(xui_window *, const codua_theme *, char *, size_t);
 bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_fn apply,
