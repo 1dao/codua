@@ -11,5 +11,10 @@ typedef struct {
 } codua_theme;
 
 const codua_theme *codua_theme_find(const char *name);
+codua_theme codua_theme_load(const codua_theme *defaults);
+
+typedef bool (*codua_apply_theme_fn)(xui_window *, const codua_theme *, char *, size_t);
+bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_fn apply,
+                      char *error, size_t capacity);
 
 #endif

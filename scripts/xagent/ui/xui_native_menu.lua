@@ -329,8 +329,12 @@ function Menu:handle(event)
         if choice == #pages then
             local items = {}
             for i, theme in ipairs(themes) do items[i] = {label = theme[2], checked = self.theme == theme[1]} end
+            items[#items + 1] = {label = '编辑当前配色…'}
             local index = window:popup_menu_at(items, 'main_menu', 'right')
-            if index then
+            if index == #items then
+                local ok, message = self.apply_theme()
+                if not ok then self.view:image_status(message or '无法编辑当前配色。') end
+            elseif index then
                 self.theme = themes[index][1]
                 assert(self.apply_theme(self.theme))
             end

@@ -574,6 +574,7 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     view.history = assert(window:find('history'))
     if native_theme then
         local function apply_theme(theme)
+            if not theme then return set_native_theme() end
             if not set_native_theme(theme) then return false end
             apply_selection_color()
             return view:render_transcript(view.transcript_owner, view.transcript_partial)

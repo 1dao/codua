@@ -173,10 +173,21 @@ int codua_layout_preview(int argc, char **argv)
 static int set_layout_theme(lua_State *lua)
 {
     xui_window **handle = lua_touserdata(lua, lua_upvalueindex(1));
-    const codua_theme *theme = codua_theme_find(luaL_checkstring(lua, 1));
-    if (!theme) return luaL_argerror(lua, 1, "expected classic, light, or dark");
+    codua_theme *current = lua_touserdata(lua, lua_upvalueindex(2));
     char error[192] = {0};
-    lua_pushboolean(lua, !xui_window_closed(*handle) && apply_theme(*handle, theme, error, sizeof(error)));
+    bool ok = false;
+    if (!xui_window_closed(*handle)) {
+        if (lua_isnoneornil(lua, 1)) {
+            ok = codua_theme_edit(*handle, current, apply_theme, error, sizeof(error));
+        } else {
+            const codua_theme *defaults = codua_theme_find(luaL_checkstring(lua, 1));
+            if (!defaults) return luaL_argerror(lua, 1, "expected classic, light, or dark");
+            const codua_theme theme = codua_theme_load(defaults);
+            ok = apply_theme(*handle, &theme, error, sizeof(error));
+            if (ok) *current = theme;
+        }
+    }
+    lua_pushboolean(lua, ok);
     if (*error) {
         lua_pushstring(lua, error);
         return 2;
@@ -187,13 +198,14 @@ static int set_layout_theme(lua_State *lua)
 static int open_layout_window(lua_State *lua)
 {
     const char *theme_name = luaL_optstring(lua, 1, "classic");
-    const codua_theme *theme = codua_theme_find(theme_name);
-    if (!theme) return luaL_argerror(lua, 1, "expected classic, light, or dark");
+    const codua_theme *defaults = codua_theme_find(theme_name);
+    if (!defaults) return luaL_argerror(lua, 1, "expected classic, light, or dark");
+    const codua_theme theme = codua_theme_load(defaults);
     xui_window **handle = xui_lua_window_handle(lua);
     char error[256] = {0};
     *handle = xui_window_open(940, 650, "Codua");
     if (!*handle || !load_layout_file(*handle, error, sizeof(error)) ||
-        !apply_theme(*handle, theme, error, sizeof(error)) || !codua_attach_image_paste(*handle)) {
+        !apply_theme(*handle, &theme, error, sizeof(error)) || !codua_attach_image_paste(*handle)) {
         xui_window_destroy(*handle);
         *handle = NULL;
         lua_pushnil(lua);
@@ -201,7 +213,9 @@ static int open_layout_window(lua_State *lua)
         return 2;
     }
     lua_pushvalue(lua, -1);
-    lua_pushcclosure(lua, set_layout_theme, 1);
+    codua_theme *current = lua_newuserdatauv(lua, sizeof(*current), 0);
+    *current = theme;
+    lua_pushcclosure(lua, set_layout_theme, 2);
     lua_pushvalue(lua, -2);
     lua_pushcclosure(lua, codua_take_image_paste, 1);
     lua_pushvalue(lua, -3);

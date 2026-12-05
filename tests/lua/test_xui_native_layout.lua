@@ -20,6 +20,7 @@ local app, window, turn, send, activity, button, models
 local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
 local sidebar_width
 local menu_picks = {}
+local palette_opened = false
 local watch_file = dir .. '/watch-fixture.txt'
 local drop_image_file = dir .. '/drop-fixture.png'
 local models_file = dir .. '/models.json'
@@ -223,7 +224,11 @@ return {
                 end,
             }, {__index = function(_, key)
                 return function(_, ...) return window[key](window, ...) end
-            end}), set_theme, function()
+            end}), function(theme_name)
+                if theme_name then return set_theme(theme_name) end
+                palette_opened = true
+                return true
+            end, function()
                 return table.remove(paste_queue, 1) or take_paste()
             end, image_texture, read_dropped_image
         end
@@ -490,7 +495,7 @@ return {
             local ix = window:find('inspector'):bounds()
             local x, _, width = window:find('conversation_content'):bounds()
             assert(x + width > ix)
-            menu_picks = {{'main_menu', 5, 5}, {'main_menu', 3, 1}}
+            menu_picks = {{'main_menu', 5, 5}, {'main_menu', 4, 1}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'theme'
         elseif phase == 'theme' then
@@ -498,6 +503,11 @@ return {
             assert(theme.control.outline == '#685260FF' and theme.tree.selected == '#564151FF')
             assert(theme.tree.text_selection == selection_color)
             assert(code_background == '#382D35')
+            menu_picks = {{'main_menu', 5, 5}, {'main_menu', 4, 4}}
+            send = {type = 'click', action = 'chat.main_menu'}
+            phase = 'palette'
+        elseif phase == 'palette' then
+            assert(palette_opened and window:get_theme().tree.text_selection == selection_color)
             menu_picks = {{'actions', 4, 2}}
             send = {type = 'click', action = 'chat.actions'}
             phase = 'rename'
