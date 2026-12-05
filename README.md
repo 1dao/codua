@@ -1,36 +1,38 @@
 # Codua
 
-Codua 是基于 Lua 和 xnet 的桌面编码助手，支持流式对话、工作区文件操作和历史会话，也可以在终端运行单轮任务。
+[简体中文](README.zh-CN.md)
 
-| 界面 | 实现 | 分支 | 入口 |
+Codua is a desktop coding assistant built on Lua and xnet. It streams responses, works with files in your workspace, and lets you resume past sessions. You can also run a single-turn task from the terminal.
+
+| Interface | Implementation | Branch | Entry point |
 | --- | --- | --- | --- |
-| GUI | raygui 和 raylib | `main` | `scripts/xagent/gui.lua` |
-| Codua | 自研 xui。Windows 原生 C 界面使用 JSON 布局，也提供 Lua 界面 | `main` | `bin/codua.exe` 或 `scripts/xagent/xui.lua` |
-| WebView | HTML/JavaScript 界面，Windows 使用 WebView2，macOS 使用 WKWebView | `ui_webview` | `scripts/xagent/webview.lua` |
+| GUI | raygui and raylib | `main` | `scripts/xagent/gui.lua` |
+| Codua | Codua's own xui toolkit, with a native C interface on Windows that uses a JSON layout and a Lua interface | `main` | `bin/codua.exe` or `scripts/xagent/xui.lua` |
+| WebView | HTML and JavaScript, using WebView2 on Windows and WKWebView on macOS | `ui_webview` | `scripts/xagent/webview.lua` |
 
-## Agent 特色
+## Agent features
 
-- **按符号读代码**。内置 CodeExplore 用 `xscan` 建立项目索引，可以按函数、类或文件名查找定义、带行号的源码和调用关系。支持 Lua、C/C++、Python、JavaScript/TypeScript、Go、Java、C# 和 Rust。
-- **一轮内使用多种工具**。Agent 边输出回复，边读取和搜索文件、批量编辑、运行命令或抓取网页，再根据工具结果继续处理。raygui 界面提供询问模式，可逐次确认需要授权的操作。
-- **长会话可以续接**。历史会话可重新打开。接近上下文上限时，Agent 会压缩发送给模型的旧内容，桌面端仍可查看原始对话记录。
-- **遵循项目约定**。Agent 读取工作区的 `AGENTS.md`，可按需加载用户或项目 `.xagent/skills/` 下的技能，并检索已保存的项目经验。
-- **通过 MCP 扩展工具**。从工作区的 `.mcp.json` 或用户的 `~/.xagent/mcp.json` 加载服务器，支持 stdio、HTTP 和 SSE，可调用服务器提供的工具并读取资源。
-- **在同一个客户端配置多个模型**。可为模型分别设置接口地址、认证和代理，支持 Anthropic Messages、OpenAI Chat Completions 和 Responses。
+- **Explore code by symbol.** The built-in CodeExplore uses `xscan` to index the project. Search by function, class, or filename to find definitions, source with line numbers, and call relationships. It supports Lua, C/C++, Python, JavaScript/TypeScript, Go, Java, C#, and Rust.
+- **Use multiple tools in one turn.** While streaming a reply, the agent can read and search files, make batch edits, run commands, or fetch web pages, then continue based on the results. The raygui interface has an ask mode that prompts for approval for each operation that requires it.
+- **Resume long sessions.** Reopen past sessions from history. As the conversation approaches the context limit, the agent compacts older messages sent to the model. The original transcript remains available in the desktop interface.
+- **Follow project conventions.** The agent reads the workspace's `AGENTS.md`, loads skills from the user or project `.xagent/skills/` directory as needed, and can look up saved project notes.
+- **Extend the toolset with MCP.** Codua loads servers from the workspace's `.mcp.json` or the user's `~/.xagent/mcp.json`. It supports stdio, HTTP, and SSE and can call server tools and read resources.
+- **Configure multiple models in one client.** Set the endpoint, authentication, and proxy per model. Codua supports Anthropic Messages, OpenAI Chat Completions, and OpenAI Responses.
 
-## 获取源码
+## Get the source
 
-从仓库根目录执行后续的构建和运行命令。资源、脚本和本地配置均依赖当前工作目录。
+Run the build and launch commands from the repository root. Assets, scripts, and local configuration are resolved relative to the working directory.
 
 ```sh
 git clone --recurse-submodules https://github.com/1dao/codua.git
 cd codua
 ```
 
-已有检出可用 `git submodule update --init --recursive` 初始化 `core`（xnet2lua）、`xui` 及其依赖。
+In an existing checkout, run `git submodule update --init --recursive` to initialize `core` (xnet2lua), `xui`, and their dependencies.
 
-## 模型配置
+## Configure a model
 
-发送消息前，在桌面界面的模型设置中配置服务，或在当前检出的根目录创建 `xagent.local.cfg`。以下示例使用 OpenAI 兼容的 Chat Completions 接口，替换为服务商提供的地址、模型和令牌。
+Before sending a message, configure your provider in the desktop model settings or create `xagent.local.cfg` in the checkout root. This example uses an OpenAI-compatible Chat Completions endpoint. Replace the URL, model ID, and token with the values from your provider.
 
 ```ini
 XAGENT_API_FORMAT=openai
@@ -39,19 +41,19 @@ XAGENT_MODEL=your-model-id
 XAGENT_AUTH_TOKEN=your-api-token
 ```
 
-`XAGENT_API_FORMAT` 也支持 `anthropic`（Messages）和 `responses`（Responses）。请将真实令牌保存在本地，提交前确认 `xagent.local.cfg` 已被 Git 忽略。
+`XAGENT_API_FORMAT` also accepts `anthropic` (Messages) and `responses` (Responses). Keep real tokens local and verify that Git ignores `xagent.local.cfg` before committing.
 
 ## Windows
 
-### xnet 和 raygui GUI
+### xnet and the raygui GUI
 
-安装带 C++ 桌面开发组件和 Windows SDK 的 Visual Studio 或 Build Tools。运行时构建使用 MSVC x64，生成 `bin/xnet.exe`。
+Install Visual Studio or Build Tools with the Desktop development with C++ workload and the Windows SDK. The runtime build uses MSVC x64 and produces `bin/xnet.exe`.
 
 ```powershell
 .\build.bat
 ```
 
-仓库提供 `tools/raygui.dll`。它依赖同架构的 Lua 5.5 DLL。如果系统的 DLL 搜索路径中没有 `lua55.dll`，可从 [xlua_raygui](https://github.com/1dao/xlua_raygui) 取用并放到 `bin/`。
+The repository includes `tools/raygui.dll`, which requires a Lua 5.5 DLL of the same architecture. If `lua55.dll` is missing from the DLL search path, copy it into `bin/` from [xlua_raygui](https://github.com/1dao/xlua_raygui).
 
 ```powershell
 git clone https://github.com/1dao/xlua_raygui.git ../xlua_raygui
@@ -59,53 +61,53 @@ Copy-Item ../xlua_raygui/lua55.dll bin/lua55.dll
 .\codua.bat
 ```
 
-`codua.bat` 启动 raygui 界面，也可直接运行 `.\bin\xnet.exe scripts/xagent/gui.lua`。
+`codua.bat` launches the raygui interface. You can also run `.\bin\xnet.exe scripts/xagent/gui.lua` directly.
 
-### Codua（xui）
+### Codua (xui)
 
-使用上面安装的 Visual Studio C++ 工具链。构建脚本会自动加载 MSVC x64 环境。生成的程序和 DLL 使用 Visual C++ x64 运行库。
+Use the Visual Studio C++ toolchain installed above. The build script loads the MSVC x64 environment automatically. The resulting executables and DLLs use the Visual C++ x64 runtime.
 
 ```powershell
 .\build.bat codua
 .\bin\codua.exe
 ```
 
-`codua` 目标将 xui 和 xnet 静态链接到 `bin/codua.exe`，并将 [布局源码](layout/codua.layout.json) 复制为 `bin/codua.layout.json`。可先修改 `bin/` 下的布局并重启预览，确认后将修改保存到 `layout/` 下的源码。
+The `codua` target statically links xui and xnet into `bin/codua.exe` and copies the [layout source](layout/codua.layout.json) to `bin/codua.layout.json`. To preview a change, edit the copy in `bin/` and restart Codua. Once you are happy with it, save the change to the source file in `layout/`.
 
-要运行 xui 的 Lua 界面，使用下列命令同时构建导出 Lua API 的 xnet 和 `tools/xui.dll`。
+To run the xui Lua interface, build xnet with its Lua API exported along with `tools/xui.dll`.
 
 ```powershell
 .\build.bat xui_dll
 .\bin\xnet.exe scripts/xagent/xui.lua
 ```
 
-运行 `.\build.bat xui` 构建 `bin/codua_xui.exe`。运行 `.\build.bat all` 构建全部 Windows 目标。
+Run `.\build.bat xui` to build `bin/codua_xui.exe`, or `.\build.bat all` to build all Windows targets.
 
-### 终端运行
+### Run from the terminal
 
 ```powershell
-.\bin\xnet.exe scripts/xagent/main.lua "PROMPT=介绍这个仓库的目录结构"
+.\bin\xnet.exe scripts/xagent/main.lua "PROMPT=Explain this repository's directory structure"
 ```
 
 ## macOS
 
 ### xnet
 
-先安装 Xcode Command Line Tools（`xcode-select --install`）。然后使用 Apple Clang 和 make 构建本机架构的 `bin/xnet`。Apple Silicon 和 Intel Mac 都应在对应的本机架构环境中构建运行时及 Lua 模块。
+Install the Xcode Command Line Tools with `xcode-select --install`. Use Apple Clang and make to build `bin/xnet` for your Mac's architecture. Build the runtime and Lua modules in a native environment on both Apple Silicon and Intel Macs.
 
 ```sh
 make xnet
 ```
 
-根目录的构建目标会启用 `xproc`，运行时也包含 `xscan`。在构建完成后即可运行终端入口。
+The root build target enables `xproc`, and the runtime also includes `xscan`. After the build completes, you can run Codua from the terminal.
 
 ```sh
-./bin/xnet scripts/xagent/main.lua "PROMPT=介绍这个仓库的目录结构"
+./bin/xnet scripts/xagent/main.lua "PROMPT=Explain this repository's directory structure"
 ```
 
 ### raygui GUI
 
-在 Codua 的同级目录准备 raylib、raygui、xlua_raygui 和与 xnet 匹配的 Lua 5.5 头文件。构建后的 `tools/raygui.so` 由 `gui.lua` 加载。
+Check out raylib, raygui, xlua_raygui, and the Lua 5.5 headers that match xnet in directories alongside Codua. The `gui.lua` entry point loads the resulting `tools/raygui.so`.
 
 ```sh
 git clone https://github.com/raysan5/raylib.git ../raylib
@@ -119,20 +121,20 @@ cp ../xlua_raygui/raygui.so tools/raygui.so
 ./bin/xnet scripts/xagent/gui.lua
 ```
 
-### Codua（xui）
+### Codua (xui)
 
-macOS 使用 xui 的 AppKit 和 Metal 后端，通过 Lua 入口运行。子模块会生成 `xui/bin/lua/xui.so`。
+On macOS, the Lua entry point uses xui's AppKit and Metal backend. The submodule builds `xui/bin/lua/xui.so`.
 
 ```sh
 make -C xui XNET_ROOT=../core lua
 ./bin/xnet scripts/xagent/xui.lua
 ```
 
-当前根目录的 `codua` 原生 C 构建目标仅支持 Windows。更多 xui 构建和离线自测命令见 [xui 界面说明](tools/codua_xui.md)。
+The root `codua` target for the native C application is available on Windows. For more xui build and offline test commands, see the [xui interface guide](tools/codua_xui.md).
 
-## WebView（`ui_webview` 分支）
+## WebView (`ui_webview` branch)
 
-建议在 Codua 主目录旁单独检出该分支。下列命令从 `main` 的 Codua 根目录开始执行。WebView 宿主依赖 [webview 0.12.0](https://github.com/webview/webview/tree/0.12.0)，分支里的 CMake 默认从同级 `webview/` 查找源码。
+Use a separate checkout alongside the main Codua directory. Run the following commands from the root of the `main` checkout. The WebView host depends on [webview 0.12.0](https://github.com/webview/webview/tree/0.12.0), and CMake looks for its source in the sibling `webview/` directory by default.
 
 ```sh
 git clone --branch ui_webview --single-branch https://github.com/1dao/codua.git ../codua-webview
@@ -142,7 +144,7 @@ cd ../codua-webview
 
 ### Windows
 
-使用 CMake 3.16 或更新版本、Ninja 和 MinGW-w64（`gcc`、`g++`）。运行需要 Microsoft Edge WebView2 Runtime。建议使用较短的检出路径，避免构建时下载的 SDK 文件路径超过 Windows 工具链的长度限制。
+Use CMake 3.16 or later, Ninja, and MinGW-w64 (`gcc` and `g++`). Running the host requires the Microsoft Edge WebView2 Runtime. Use a short checkout path so that SDK files downloaded during the build stay within the Windows toolchain's path length limit.
 
 ```powershell
 cmake -S tools/webview -B tmp/webview -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release
@@ -150,11 +152,11 @@ cmake --build tmp/webview
 .\bin\xnet.exe scripts/xagent/webview.lua
 ```
 
-这个分支已包含 Windows 的 `bin/xnet.exe`。Lua 入口会启动构建出的 `tmp/webview/codua-webview.exe`。
+This branch includes `bin/xnet.exe` for Windows. The Lua entry point launches the built host at `tmp/webview/codua-webview.exe`.
 
 ### macOS
 
-使用 Xcode Command Line Tools 和 CMake 3.16 或更新版本。先在同级的 `main` 检出中执行 `make xnet`，以下以该目录名为 `codua` 为例。WebView 宿主使用系统自带的 WKWebView。
+Use the Xcode Command Line Tools and CMake 3.16 or later. First run `make xnet` in the sibling `main` checkout. The example below assumes that directory is named `codua`. The WebView host uses the system's WKWebView.
 
 ```sh
 cmake -S tools/webview -B tmp/webview -DCMAKE_BUILD_TYPE=Release
@@ -162,11 +164,11 @@ cmake --build tmp/webview
 ../codua/bin/xnet scripts/xagent/webview.lua
 ```
 
-Lua 入口从当前分支的 `tmp/webview/` 启动生成的宿主，并读取当前目录中的模型配置和前端资源。
+The Lua entry point launches the built host from this checkout's `tmp/webview/` and loads the model configuration and frontend assets from the current directory.
 
-## 离线检查
+## Offline checks
 
-在 `main` 根目录用对应平台的 xnet 运行 HTTP/SSE 回环测试，无需 API 凭证。
+From the root of the `main` checkout, run the HTTP/SSE loopback test with the xnet executable for your platform. The test runs without API credentials.
 
 ```powershell
 .\bin\xnet.exe tests/lua/test_loopback.lua
