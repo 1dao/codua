@@ -411,7 +411,7 @@ bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_
     }
     const xui_win32_form_style style = {theme->sidebar, theme->heading, theme->heading,
         theme->widgets.control.outline, theme->widgets.tree.hover, theme->widgets.tree.selected,
-        theme->widgets.tree.indicator, {theme->field, theme->field, theme->widgets.control.outline}};
+        theme->widgets.tree.indicator, {theme->sidebar, theme->sidebar, theme->widgets.control.outline}};
     const xui_win32_form form = {.title = L"编辑当前配色（留空使用默认）", .fields = state.fields,
         .field_count = ARRAYSIZE(palette_fields), .accept = L"保存", .cancel = L"取消",
         .alternate = L"恢复默认配色", .apply = L"预览（回车）", .context = &state,
