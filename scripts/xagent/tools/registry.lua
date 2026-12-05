@@ -1,7 +1,7 @@
 -- xagent/tools/registry.lua — the tool registry.
 --
 -- A tool is a plain table:
---   { name, description, input_schema (JSON-Schema table),
+--   { name, description, input_schema, output_schema (optional JSON Schema),
 --     is_read_only = function() -> bool,
 --     is_concurrency_safe = function(input) -> bool,   (optional)
 --     call = function(input, ctx) -> { content = <string>, is_error = <bool?> } }
@@ -43,9 +43,15 @@ function M.to_api_params()
     local params = {}
     for _, name in ipairs(order) do
         local t = tools[name]
+        local description = t.description
+        -- Function tool declarations have no output schema field across our
+        -- providers. Expose the return format through the tool description.
+        if t.output_schema and t.output_schema.description then
+            description = (description and description .. '\n' or '') .. t.output_schema.description
+        end
         params[#params + 1] = {
             name = t.name,
-            description = t.description,
+            description = description,
             input_schema = t.input_schema,
             strict = t.strict,
         }

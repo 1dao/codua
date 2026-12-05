@@ -708,6 +708,23 @@ spec.describe('text.head_tail', function()
 end)
 
 spec.describe('built-in tool schemas', function()
+    spec.it('describes Read and Write results to providers', function()
+        local registry = require('xagent.tools.registry')
+        for _, name in ipairs({ 'read', 'write' }) do
+            local tool = require('xagent.tools.' .. name)
+            registry.register(tool)
+            local params = registry.to_api_params()
+            registry.unregister(tool.name)
+            local schema = tool.output_schema
+            local result = tool.call({})
+            spec.equal(type(result.content), schema.properties.content.type)
+            spec.equal(type(result.is_error), schema.properties.is_error.type)
+            spec.contains(result.content, 'Error:')
+            spec.contains(params[#params].description, schema.description)
+            spec.nil_value(params[#params].output_schema)
+        end
+    end)
+
     spec.it('declares closed objects and the supported parameter bounds', function()
         local read = require('xagent.tools.read').input_schema
         local fetch = require('xagent.tools.web_fetch').input_schema

@@ -18,6 +18,16 @@ return {
         },
         required = { 'file_path', 'content' },
     },
+    output_schema = {
+        type = 'object',
+        description = 'Returns "Wrote <resolved path> (<byte count> bytes)" on success. Failures begin with "Error:".',
+        properties = {
+            content = { type = 'string' },
+            is_error = { type = 'boolean', description = 'True when the write fails. Omitted on success.' },
+        },
+        required = { 'content' },
+        additionalProperties = false,
+    },
     is_read_only = function() return false end,
 
     call = function(input, ctx)

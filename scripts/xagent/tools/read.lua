@@ -34,10 +34,7 @@ return {
     name = 'Read',
     strict = true,
     description =
-        'Read the contents of a file at the given path. Returns 2000 lines by default ' ..
-        'with a ~50KB cap per call; a footer gives the offset to continue from when more ' ..
-        'remains. For large files, use offset and limit to read just the ' ..
-        'relevant range. Output includes line numbers in cat -n format.',
+        'Read a file at the given path. For large files, use offset and limit to read the relevant range.',
     input_schema = {
         type = 'object',
         properties = {
@@ -46,6 +43,18 @@ return {
             limit = { type = 'integer', minimum = 1, description = 'Number of lines to read (default 2000; output is capped at ~50KB)' },
         },
         required = { 'file_path' },
+        additionalProperties = false,
+    },
+    output_schema = {
+        type = 'object',
+        description = 'Returns text with the resolved path, line count or range, and numbered lines. ' ..
+            'The window defaults to 2000 lines and is capped at ~50KB. Use the footer offset to continue. ' ..
+            'An empty file or range is noted in the text. Failures begin with "Error:".',
+        properties = {
+            content = { type = 'string' },
+            is_error = { type = 'boolean', description = 'True when the read fails. Omitted on success.' },
+        },
+        required = { 'content' },
         additionalProperties = false,
     },
     is_read_only = function() return true end,
