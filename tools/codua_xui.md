@@ -22,6 +22,8 @@ make codua
 
 `make codua` 构建 `layout/` 下的新 C 入口，静态链接 xui 和 xnet，并将 `layout/codua.layout.json` 复制到 `bin/`。运行时从可执行文件所在目录读取布局。可以编辑 `bin/codua.layout.json` 后直接重启预览。要保存到源码，编辑 `layout/codua.layout.json` 后再运行构建目标。新入口复用 Codua 的 Lua 会话和模型流程，支持发送、流式回复、停止、模型选择和打开历史会话。`--theme=classic|light|dark` 选择启动主题，`--self-test` 运行布局自测。
 
+配色编辑器将每个主题的颜色覆盖保存到运行时布局文件的 `metadata.codua_palettes`。例如 `"classic": {"background": "#46A0FF"}`。省略颜色字段时使用内置默认值。旧版注册表配色在首次读取尚无 `codua_palettes` 的布局时导入。
+
 原有的 `scripts/xagent/gui.lua` 使用独立的 xnet 运行时。Windows 下可用 `mingw32-make gui` 构建，再运行 `.\bin\xnet.exe scripts/xagent/gui.lua`。`gui` 目标复用 `xnet` 目标。
 
 从 Codua 根目录运行自定义 Lua UI 和离线自测。

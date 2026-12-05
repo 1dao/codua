@@ -1,4 +1,5 @@
 {"type": "panel", "id": "chat_window", "left": 0, "right": 0, "top": 0, "bottom": 0,
+  "metadata": {},
   "children": [
     {"type": "panel", "id": "title_bar", "theme": "title", "left": 0, "right": 0, "top": 0, "height": 38,
       "window_title_bar": {"drag": "title_drag", "minimize": "minimize", "maximize": "maximize", "close": "close"},

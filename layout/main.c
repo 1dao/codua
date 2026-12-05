@@ -12,15 +12,11 @@
 
 static bool load_layout_file(xui_window *window, char *error, size_t capacity)
 {
-    static const wchar_t filename[] = L"codua.layout.json";
     wchar_t path[32768];
-    const DWORD path_length = GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
-    wchar_t *name = path_length && path_length < ARRAYSIZE(path) ? wcsrchr(path, L'\\') : NULL;
-    if (!name || (size_t)(name + 1 - path) + ARRAYSIZE(filename) > ARRAYSIZE(path)) {
+    if (!codua_layout_path(path, ARRAYSIZE(path))) {
         snprintf(error, capacity, "Could not locate codua.layout.json beside the executable");
         return false;
     }
-    memcpy(name + 1, filename, sizeof(filename));
     return xui_window_load_layout_file(window, path, error, capacity);
 }
 
@@ -137,14 +133,16 @@ int codua_layout_preview(int argc, char **argv)
             return 2;
         }
     }
-    const codua_theme *theme = codua_theme_find(theme_name);
-    if (!theme) {
+    const codua_theme *defaults = codua_theme_find(theme_name);
+    if (!defaults) {
         fprintf(stderr, "Unknown theme '%s' (expected classic, light or dark)\n", theme_name);
         return 2;
     }
     char error[256] = {0};
     xui_window *window = xui_window_open(940, 650, "Codua");
-    bool ok = window && load_layout_file(window, error, sizeof(error)) && apply_theme(window, theme, error, sizeof(error));
+    bool ok = window && load_layout_file(window, error, sizeof(error));
+    const codua_theme theme = ok ? codua_theme_load(defaults) : *defaults;
+    ok = ok && apply_theme(window, &theme, error, sizeof(error));
     if (ok && self_test) {
         // Like input-method helper windows, this window is outside the host tree.
         HWND helper = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
@@ -155,7 +153,7 @@ int codua_layout_preview(int argc, char **argv)
             snprintf(error, sizeof(error), "Native message pump skipped a helper window");
             ok = false;
         }
-        ok = ok && check_view(window, theme);
+        ok = ok && check_view(window, &theme);
         if (ok) puts("PASS Codua native UI");
     }
     while (ok && !self_test && !xui_window_closed(window)) {
@@ -200,12 +198,12 @@ static int open_layout_window(lua_State *lua)
     const char *theme_name = luaL_optstring(lua, 1, "classic");
     const codua_theme *defaults = codua_theme_find(theme_name);
     if (!defaults) return luaL_argerror(lua, 1, "expected classic, light, or dark");
-    const codua_theme theme = codua_theme_load(defaults);
     xui_window **handle = xui_lua_window_handle(lua);
     char error[256] = {0};
     *handle = xui_window_open(940, 650, "Codua");
-    if (!*handle || !load_layout_file(*handle, error, sizeof(error)) ||
-        !apply_theme(*handle, &theme, error, sizeof(error)) || !codua_attach_image_paste(*handle)) {
+    const bool loaded = *handle && load_layout_file(*handle, error, sizeof(error));
+    const codua_theme theme = loaded ? codua_theme_load(defaults) : *defaults;
+    if (!loaded || !apply_theme(*handle, &theme, error, sizeof(error)) || !codua_attach_image_paste(*handle)) {
         xui_window_destroy(*handle);
         *handle = NULL;
         lua_pushnil(lua);

@@ -1,8 +1,10 @@
 #include "theme.h"
+#include "json.h"
 #include "utils.h"
 #include "win32.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -65,23 +67,22 @@ const codua_theme *codua_theme_find(const char *name)
     return NULL;
 }
 
-static const char palette_key[] = "Software\\Codua\\Palettes";
-
-/* Keep this order for saved palettes. UINT32_MAX means to use the built-in color. */
+/* Legacy registry palettes use this order. UINT32_MAX means to use the built-in color. */
 static const struct {
+    const char *key;
     const wchar_t *label;
     size_t offset;
 } palette_fields[] = {
-    {L"聊天背景", offsetof(codua_theme, background)},
-    {L"侧栏背景", offsetof(codua_theme, sidebar)},
-    {L"输入框背景", offsetof(codua_theme, field)},
-    {L"边框", offsetof(codua_theme, widgets.control.outline)},
-    {L"标题栏背景", offsetof(codua_theme, title)},
-    {L"主要文字", offsetof(codua_theme, heading)},
-    {L"发送按钮", offsetof(codua_theme, send)},
-    {L"发送按钮文字", offsetof(codua_theme, send_text)},
-    {L"消息气泡与选中背景", offsetof(codua_theme, widgets.tree.selected)},
-    {L"聊天与列表文字", offsetof(codua_theme, widgets.tree.text)},
+    {"background", L"聊天背景", offsetof(codua_theme, background)},
+    {"sidebar", L"侧栏背景", offsetof(codua_theme, sidebar)},
+    {"field", L"输入框背景", offsetof(codua_theme, field)},
+    {"outline", L"边框", offsetof(codua_theme, widgets.control.outline)},
+    {"title", L"标题栏背景", offsetof(codua_theme, title)},
+    {"heading", L"主要文字", offsetof(codua_theme, heading)},
+    {"send", L"发送按钮", offsetof(codua_theme, send)},
+    {"send_text", L"发送按钮文字", offsetof(codua_theme, send_text)},
+    {"selected", L"消息气泡与选中背景", offsetof(codua_theme, widgets.tree.selected)},
+    {"chat_text", L"聊天与列表文字", offsetof(codua_theme, widgets.tree.text)},
 };
 
 typedef struct {
@@ -93,15 +94,176 @@ static xui_color palette_color(uint32_t rgb)
     return (xui_color){(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, 255};
 }
 
-static codua_palette load_palette(const char *name)
+bool codua_layout_path(wchar_t *path, size_t capacity)
+{
+    static const wchar_t filename[] = L"codua.layout.json";
+    const DWORD len = GetModuleFileNameW(NULL, path, (DWORD)capacity);
+    wchar_t *name = len && len < capacity ? wcsrchr(path, L'\\') : NULL;
+    if (!name || (size_t)(name + 1 - path) + ARRAYSIZE(filename) > capacity) return false;
+    memcpy(name + 1, filename, sizeof(filename));
+    return true;
+}
+
+static json_doc *read_layout(const wchar_t *path)
+{
+    char *text;
+    size_t len;
+    if (xui_read_file(path, XUI_LAYOUT_MAX_BYTES, &text, &len) != XUI_FILE_OK) return NULL;
+    json_doc *document = json_read(text, len, NULL);
+    free(text);
+    return document;
+}
+
+static json_val json_string(const char *text)
+{
+    return (json_val){.type = JSON_STRING, .as.string = {text, strlen(text)}};
+}
+
+/* Only new members need separate storage. Existing members belong to the document. */
+static bool set_member(json_val *object, json_val *key, json_val *value, json_member **storage)
+{
+    json_member *members = object->as.object.members;
+    size_t count = object->as.object.count;
+    for (size_t i = 0; i < count; ++i) {
+        if (json_equals_str(members[i].key, key->as.string.ptr)) {
+            members[i].value = value;
+            members[i].key->next = value;
+            return true;
+        }
+    }
+    *storage = malloc((count + 1) * sizeof(**storage));
+    if (!*storage) return false;
+    if (count) memcpy(*storage, members, count * sizeof(**storage));
+    (*storage)[count] = (json_member){key, value};
+    key->next = value;
+    object->as.object.members = *storage;
+    object->as.object.count = count + 1;
+    return true;
+}
+
+typedef struct {
+    json_val object, keys[ARRAYSIZE(palette_fields)], values[ARRAYSIZE(palette_fields)];
+    json_member members[ARRAYSIZE(palette_fields)];
+    char colors[ARRAYSIZE(palette_fields)][8];
+} palette_json;
+
+static void encode_palette(palette_json *out, const codua_palette *palette)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < ARRAYSIZE(palette_fields); ++i) {
+        if (palette->rgb[i] > 0xffffff) continue;
+        snprintf(out->colors[count], sizeof(out->colors[count]), "#%06lX", (unsigned long)palette->rgb[i]);
+        out->keys[count] = json_string(palette_fields[i].key);
+        out->values[count] = json_string(out->colors[count]);
+        out->members[count] = (json_member){&out->keys[count], &out->values[count]};
+        ++count;
+    }
+    out->object = (json_val){.type = JSON_OBJECT, .as.object = {out->members, count}};
+}
+
+static codua_palette decode_palette(json_val *object)
 {
     codua_palette palette;
-    DWORD size = sizeof(palette.rgb);
-    if (RegGetValueA(HKEY_CURRENT_USER, palette_key, name, RRF_RT_REG_BINARY, NULL,
-            palette.rgb, &size) != ERROR_SUCCESS || size != sizeof(palette.rgb)) {
-        for (size_t i = 0; i < ARRAYSIZE(palette_fields); ++i) palette.rgb[i] = UINT32_MAX;
+    for (size_t i = 0; i < ARRAYSIZE(palette_fields); ++i) {
+        json_val *value = json_obj_get(object, palette_fields[i].key);
+        const char *color = json_get_str(value);
+        palette.rgb[i] = UINT32_MAX;
+        if (color && json_get_len(value) == 7 && color[0] == '#') {
+            uint32_t rgb;
+            if (xui_parse_hex(color + 1, 6, &rgb)) palette.rgb[i] = rgb;
+        }
     }
     return palette;
+}
+
+static bool write_palettes(const wchar_t *path, json_val *root, json_val *palettes)
+{
+    if (!json_is_obj(root)) return false;
+    json_val empty = {.type = JSON_OBJECT};
+    json_val *metadata = json_obj_get(root, "metadata");
+    if (metadata && !json_is_obj(metadata)) return false;
+    if (!metadata) metadata = &empty;
+
+    json_val metadata_key = json_string("metadata");
+    json_val palettes_key = json_string("codua_palettes");
+    json_member *root_storage = NULL, *metadata_storage = NULL;
+    bool ok = set_member(metadata, &palettes_key, palettes, &metadata_storage) &&
+        (metadata != &empty || set_member(root, &metadata_key, metadata, &root_storage));
+    size_t len;
+    char *text = ok ? json_write_pretty(root, &len) : NULL;
+    ok = text && len <= XUI_LAYOUT_MAX_BYTES && xui_write_file_atomic(path, text, len);
+    free(text);
+    free(metadata_storage);
+    free(root_storage);
+    return ok;
+}
+
+static HANDLE lock_palette_file(void)
+{
+    HANDLE lock = CreateMutexW(NULL, FALSE, L"Local\\Codua.LayoutPalettes");
+    if (lock) {
+        DWORD status = WaitForSingleObject(lock, 3000);
+        if (status == WAIT_OBJECT_0 || status == WAIT_ABANDONED) return lock;
+        CloseHandle(lock);
+    }
+    return NULL;
+}
+
+static void unlock_palette_file(HANDLE lock)
+{
+    if (!lock) return;
+    ReleaseMutex(lock);
+    CloseHandle(lock);
+}
+
+typedef struct {
+    palette_json values[ARRAYSIZE(themes)];
+    json_val keys[ARRAYSIZE(themes)];
+    json_member members[ARRAYSIZE(themes)];
+    json_val object;
+} legacy_palettes;
+
+static void read_legacy_palettes(legacy_palettes *legacy)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < ARRAYSIZE(themes); ++i) {
+        codua_palette palette;
+        DWORD size = sizeof(palette.rgb);
+        if (RegGetValueA(HKEY_CURRENT_USER, "Software\\Codua\\Palettes", themes[i].name,
+                RRF_RT_REG_BINARY, NULL, palette.rgb, &size) != ERROR_SUCCESS ||
+                size != sizeof(palette.rgb)) continue;
+        encode_palette(&legacy->values[count], &palette);
+        legacy->keys[count] = json_string(themes[i].name);
+        legacy->members[count] = (json_member){&legacy->keys[count], &legacy->values[count].object};
+        ++count;
+    }
+    legacy->object = (json_val){.type = JSON_OBJECT, .as.object = {legacy->members, count}};
+}
+
+static bool save_palette(const char *name, const codua_palette *palette)
+{
+    wchar_t path[32768];
+    if (!codua_layout_path(path, ARRAYSIZE(path))) return false;
+    HANDLE lock = lock_palette_file();
+    if (!lock) return false;
+    json_doc *document = read_layout(path);
+    json_val *root = json_doc_get_root(document);
+    json_val *palettes = json_obj_get(json_obj_get(root, "metadata"), "codua_palettes");
+    legacy_palettes legacy;
+    if (!palettes) {
+        read_legacy_palettes(&legacy);
+        palettes = &legacy.object;
+    }
+    palette_json encoded;
+    encode_palette(&encoded, palette);
+    json_val key = json_string(name);
+    json_member *storage = NULL;
+    bool ok = json_is_obj(root) && json_is_obj(palettes) &&
+        set_member(palettes, &key, &encoded.object, &storage) && write_palettes(path, root, palettes);
+    free(storage);
+    json_doc_free(document);
+    unlock_palette_file(lock);
+    return ok;
 }
 
 static codua_theme with_palette(const codua_theme *defaults, const codua_palette *palette)
@@ -119,7 +281,21 @@ static codua_theme with_palette(const codua_theme *defaults, const codua_palette
 
 codua_theme codua_theme_load(const codua_theme *defaults)
 {
-    const codua_palette palette = load_palette(defaults->name);
+    wchar_t path[32768];
+    if (!codua_layout_path(path, ARRAYSIZE(path))) return *defaults;
+    HANDLE lock = lock_palette_file();
+    json_doc *document = read_layout(path);
+    json_val *root = json_doc_get_root(document);
+    json_val *palettes = json_obj_get(json_obj_get(root, "metadata"), "codua_palettes");
+    legacy_palettes legacy;
+    if (!palettes && json_is_obj(root)) {
+        read_legacy_palettes(&legacy);
+        palettes = &legacy.object;
+        if (lock && json_obj_size(palettes)) write_palettes(path, root, palettes);
+    }
+    const codua_palette palette = decode_palette(json_obj_get(palettes, defaults->name));
+    json_doc_free(document);
+    unlock_palette_file(lock);
     return with_palette(defaults, &palette);
 }
 
@@ -184,13 +360,12 @@ static bool preview_palette(void *context, HWND dialog, bool saving)
             EndDialog(dialog, -1);
             return false;
         }
-        if (RegSetKeyValueA(HKEY_CURRENT_USER, palette_key, state->defaults->name, REG_BINARY,
-                palette.rgb, sizeof(palette.rgb)) != ERROR_SUCCESS) {
+        if (!save_palette(state->defaults->name, &palette)) {
             if (!show_palette(state, &state->saved)) {
                 EndDialog(dialog, -1);
                 return false;
             }
-            MessageBoxW(dialog, L"无法保存个人配色。", L"配色", MB_OK | MB_ICONERROR);
+            MessageBoxW(dialog, L"无法将配色保存到 codua.layout.json。", L"配色", MB_OK | MB_ICONERROR);
             return false;
         }
     }
