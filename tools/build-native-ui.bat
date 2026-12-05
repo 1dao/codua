@@ -25,7 +25,7 @@ exit /b 0
 :build_dll
 cl %CFLAGS% /Icore\3rd /Ixui /c tools\codua_lua_xui.c /Fo"%OBJ%\lua_xui_dll.obj" || exit /b 1
 rc /nologo /d XUI_MANIFEST_ID=2 /i xui\examples /fo "%OBJ%\xui_dll.res" xui\examples\win32_manifest.rc || exit /b 1
-link /nologo /DLL /MANIFEST:NO /OUT:"%OBJ%\xui.dll" "%OBJ%\lua_xui_dll.obj" "%OBJ%\xui_dll.res" "%XUI_LIB%" core\bin\xnet_lua.lib %XUI_LIBS% || exit /b 1
+link /nologo /DLL /MANIFEST:NO /OUT:"%OBJ%\xui.dll" "%OBJ%\lua_xui_dll.obj" "%OBJ%\xui_dll.res" "%XUI_LIB%" core\bin\xnet_lua.lib %XUI_LIBS% windowscodecs.lib || exit /b 1
 copy /y "%OBJ%\xui.dll" "tools\xui.dll" >nul || exit /b 1
 echo Built "%CD%\tools\xui.dll"
 exit /b 0
