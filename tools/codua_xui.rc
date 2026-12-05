@@ -1,1 +1,4 @@
+#include "codua_resources.h"
+
 1 24 "codua_xui.xml"
+CODUA_APP_ICON ICON "codua.ico"

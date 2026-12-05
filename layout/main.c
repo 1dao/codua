@@ -9,6 +9,7 @@
 #include <windows.h>
 #include "3rd/minilua.h"
 #include "xlua/lua_xui.h"
+#include "../tools/codua_resources.h"
 
 static bool load_layout_file(xui_window *window, char *error, size_t capacity)
 {
@@ -17,7 +18,13 @@ static bool load_layout_file(xui_window *window, char *error, size_t capacity)
         snprintf(error, capacity, "Could not locate codua.layout.json beside the executable");
         return false;
     }
-    return xui_window_load_layout_file(window, path, error, capacity);
+    if (!xui_window_load_layout_file(window, path, error, capacity)) return false;
+
+    const xui_widget_id composer = xui_window_find_slot(window, "editor");
+    const HWND host = GetParent(xui_window_win32_edit(window, composer));
+    const HICON icon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(CODUA_APP_ICON));
+    if (host && icon) SendMessageW(host, WM_SETICON, ICON_BIG, (LPARAM)icon);
+    return true;
 }
 
 static bool apply_theme(xui_window *window, const codua_theme *theme, char *error, size_t capacity)

@@ -25,7 +25,7 @@ $(CODUA_XUI): $(CODUA_RUNNER) xlua/xnet_main.c 3rd/minilua.h $(CODUA_RUNTIME_SOU
 	$(MV) $(CODUA_XUI_BUILD) $@
 
 $(CODUA_LAYOUT_APP): $(CODUA_RUNNER) xlua/xnet_main.c 3rd/minilua.h $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CONFIG_STAMP) \
-    $(CODUA_LAYOUT_SOURCES) ../layout/theme.h ../layout/images.h ../xui/xlua/lua_xui.h $(CODUA_WINDOW_LIB) $(CODUA_XUI_RESOURCE) ../tools/codua_xui.mk | ../bin
+    $(CODUA_LAYOUT_SOURCES) ../layout/theme.h ../layout/images.h ../tools/codua_resources.h ../xui/xlua/lua_xui.h $(CODUA_WINDOW_LIB) $(CODUA_XUI_RESOURCE) ../tools/codua_xui.mk | ../bin
 	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(XNET_CFLAGS) $(XNET_DEFS) -DCODUA_LAYOUT_UI -DXUI_LUA_STATIC \
 	    -I3rd -I../xui -static -o $(CODUA_LAYOUT_BUILD) $(CODUA_RUNNER) $(CODUA_LAYOUT_SOURCES) \
 	    $(CODUA_RUNTIME_SOURCES) $(TARGET_LIB) $(CODUA_XUI_RESOURCE) $(CODUA_WINDOW_LIB) $(SYS_LDFLAGS) $(XUI_SYSTEM_LIBS) -lwindowscodecs
@@ -34,7 +34,7 @@ $(CODUA_LAYOUT_APP): $(CODUA_RUNNER) xlua/xnet_main.c 3rd/minilua.h $(CODUA_RUNT
 ../bin/codua.layout.json: ../layout/codua.layout.json | ../bin
 	cp $< $@
 
-$(CODUA_XUI_RESOURCE): ../tools/codua_xui.rc ../tools/codua_xui.xml | $(BIN_DIR)
+$(CODUA_XUI_RESOURCE): ../tools/codua_xui.rc ../tools/codua_xui.xml ../tools/codua_resources.h ../tools/codua.ico | $(BIN_DIR)
 	$(WINDRES) --include-dir ../tools --input $< --output $@ --output-format coff
 
 ../bin/chat.layout.json: $(XUI_LIB_DIR)/chat.layout.json | ../bin

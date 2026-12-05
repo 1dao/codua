@@ -1,0 +1,6 @@
+#ifndef CODUA_RESOURCES_H
+#define CODUA_RESOURCES_H
+
+#define CODUA_APP_ICON 101
+
+#endif
