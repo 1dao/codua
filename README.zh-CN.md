@@ -63,21 +63,23 @@ Copy-Item ../xlua_raygui/lua55.dll bin/lua55.dll
 
 ### Codua（xui）
 
-安装 MinGW-w64 x64，并在 PowerShell 的 `PATH` 中提供 `mingw32-make.exe`、`gcc.exe`、`windres.exe` 以及 MSYS2 的 `sh`、`cmp`、`cp`、`rm` 和 `mv`。
+使用上面安装的 Visual Studio C++ 工具链。构建脚本会自动加载 MSVC x64 环境。生成的程序和 DLL 使用 Visual C++ x64 运行库。
 
 ```powershell
 .\build.bat codua
 .\bin\codua.exe
 ```
 
-`mingw32-make codua` 是同一构建目标。它将 xui 和 xnet 静态链接到 `bin/codua.exe`，并将 [布局源码](layout/codua.layout.json) 复制为 `bin/codua.layout.json`。可先修改 `bin/` 下的布局并重启预览，确认后将修改保存到 `layout/` 下的源码。
+`codua` 目标将 xui 和 xnet 静态链接到 `bin/codua.exe`，并将 [布局源码](layout/codua.layout.json) 复制为 `bin/codua.layout.json`。可先修改 `bin/` 下的布局并重启预览，确认后将修改保存到 `layout/` 下的源码。
 
-要运行 xui 的 Lua 界面，使用下列命令同时构建导出 Lua API 的 xnet 和 `tools/xui.dll`。这个目标同时需要 MSVC x64 和 MinGW-w64。
+要运行 xui 的 Lua 界面，使用下列命令同时构建导出 Lua API 的 xnet 和 `tools/xui.dll`。
 
 ```powershell
-mingw32-make xui_dll
+.\build.bat xui_dll
 .\bin\xnet.exe scripts/xagent/xui.lua
 ```
+
+运行 `.\build.bat xui` 构建 `bin/codua_xui.exe`。运行 `.\build.bat all` 构建全部 Windows 目标。
 
 ### 终端运行
 
