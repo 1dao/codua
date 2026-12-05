@@ -326,6 +326,45 @@ spec.describe('mcp.fetch_tools.build_adapter', function()
     spec.it('falls back to an object schema when none is given', function()
         local t = fetch_tools.build_adapter(fake_client(), { name = 'x' })
         spec.equal(t.input_schema.type, 'object')
+        spec.equal(t.input_schema.additionalProperties, true)
+        spec.contains(require('xagent.llm.common').json_encode(t.input_schema), '"required":[]')
+        spec.equal(t.call({ x = 42 }).content, 'ok:42')
+    end)
+
+    spec.it('normalizes the root and preserves valid remote constraints', function()
+        local xutils = require('xutils')
+        local source = xutils.json_unpack([[{
+            "properties":{"x":{"$ref":"#/$defs/choice"},"invalid":17},
+            "required":["x",false,"x"],"additionalProperties":false,
+            "$defs":{"choice":{"enum":["a","b"]}}
+        }]])
+        local tool = fetch_tools.build_adapter(fake_client(), { name = 'x', inputSchema = source })
+        local schema = tool.input_schema
+        spec.equal(schema.type, 'object')
+        spec.equal(schema.properties.x['$ref'], '#/$defs/choice')
+        spec.equal(schema['$defs'].choice.enum[2], 'b')
+        spec.equal(schema.additionalProperties, false)
+        spec.equal(table.concat(schema.required, ','), 'x')
+        spec.nil_value(schema.properties.invalid)
+        spec.nil_value(source.type)
+        spec.equal(#source.required, 3)
+    end)
+
+    spec.it('distinguishes explicitly empty inputs from invalid schema shapes', function()
+        local xutils = require('xutils')
+        local function normalize(raw)
+            return fetch_tools.build_adapter(fake_client(),
+                { name = 'x', inputSchema = xutils.json_unpack(raw) }).input_schema
+        end
+        local empty = normalize('{"type":"object","additionalProperties":false}')
+        spec.equal(empty.additionalProperties, false)
+        spec.equal(next(empty.properties), nil)
+        spec.equal(normalize('[]').additionalProperties, true)
+        spec.equal(normalize('{"type":"array"}').additionalProperties, true)
+        local invalid = normalize('{"properties":[],"required":"x","additionalProperties":[]}')
+        spec.nil_value(invalid.additionalProperties)
+        spec.equal(require('xagent.llm.common').json_encode(invalid),
+            '{"properties":{},"required":[],"type":"object"}')
     end)
 end)
 

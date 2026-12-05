@@ -54,6 +54,11 @@ spec.describe('openai.endpoint', function()
 end)
 
 spec.describe('openai.build_request', function()
+    spec.it('serializes the no-parameter fallback with empty properties and required fields', function()
+        local request = openai.build_request({ api_key = 'k' }, { tools = { { name = 'Empty' } } })
+        spec.contains(request.body, '"parameters":{"additionalProperties":false,"properties":{},"required":[],"type":"object"}')
+    end)
+
     spec.it('projects opted-in schemas for strict-capable endpoints only', function()
         local registry = require('xagent.tools.registry')
         local read = require('xagent.tools.read')

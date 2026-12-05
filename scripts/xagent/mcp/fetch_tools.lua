@@ -8,6 +8,7 @@
 -- Reference: ../easy-agent/src/services/mcp/fetchTools.ts.
 
 local names = require('xagent.mcp.names')
+local json_array_mt = require('xutils').json_array_mt
 
 local M = {}
 
@@ -44,11 +45,56 @@ local function truncate_desc(d)
     return d:sub(1, MAX_DESC) .. '… [truncated]'
 end
 
+local function is_object(value)
+    if type(value) ~= 'table' then return false end
+    if json_array_mt and getmetatable(value) == json_array_mt then return false end
+    for key in pairs(value) do
+        if type(key) ~= 'string' then return false end
+    end
+    return true
+end
+
+local function normalize_input_schema(source)
+    local schema = {
+        type = 'object',
+        properties = {},
+        required = setmetatable({}, json_array_mt),
+    }
+    if not is_object(source) or (source.type ~= nil and source.type ~= 'object') then
+        -- The server's arguments are unknown. Keep them forwardable.
+        schema.additionalProperties = true
+        return schema
+    end
+
+    -- Preserve legitimate remote constraints (including refs and combinators).
+    for key, value in pairs(source) do
+        if key ~= 'properties' and key ~= 'required' then schema[key] = value end
+    end
+    if is_object(source.properties) then
+        for key, value in pairs(source.properties) do
+            if type(value) == 'boolean' or is_object(value) then
+                schema.properties[key] = value
+            end
+        end
+    end
+    if type(source.required) == 'table' then
+        local seen = {}
+        for _, key in ipairs(source.required) do
+            if type(key) == 'string' and not seen[key] then
+                schema.required[#schema.required + 1] = key
+                seen[key] = true
+            end
+        end
+    end
+    if type(schema.additionalProperties) ~= 'boolean' and not is_object(schema.additionalProperties) then
+        schema.additionalProperties = nil
+    end
+    return schema
+end
+
 -- Build one registry tool from a connected client + an MCP tool descriptor.
 function M.build_adapter(client, mcp_tool)
     local full = names.build(client.name, mcp_tool.name)
-    local schema = mcp_tool.inputSchema
-    if type(schema) ~= 'table' then schema = { type = 'object', properties = {} } end
 
     local read_only = false
     if type(mcp_tool.annotations) == 'table' and mcp_tool.annotations.readOnlyHint then
@@ -58,7 +104,7 @@ function M.build_adapter(client, mcp_tool)
     return {
         name = full,
         description = truncate_desc(mcp_tool.description),
-        input_schema = schema,
+        input_schema = normalize_input_schema(mcp_tool.inputSchema),
         -- metadata (ignored by to_api_params; handy for /mcp + the permission
         -- engine later)
         mcp = { server = client.name, tool = mcp_tool.name },

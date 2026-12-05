@@ -43,7 +43,12 @@ local function strict_schema(schema, optional)
 end
 
 function M.parameters(tool, supports_strict)
-    local schema = tool.input_schema or { type = 'object', properties = {} }
+    local schema = tool.input_schema or {
+        type = 'object',
+        properties = {},
+        required = setmetatable({}, xutils.json_array_mt),
+        additionalProperties = false,
+    }
     if supports_strict and tool.strict == true and type(schema) == 'table' and schema.type == 'object' then
         local projected = strict_schema(schema)
         if projected then return projected, true end
