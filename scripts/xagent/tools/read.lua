@@ -33,18 +33,19 @@ end
 return {
     name = 'Read',
     description =
-        'Read the contents of a file at the given path. Returns up to 2000 lines ' ..
-        '(~50KB) per call; a footer gives the offset to continue from when more ' ..
+        'Read the contents of a file at the given path. Returns 2000 lines by default ' ..
+        'with a ~50KB cap per call; a footer gives the offset to continue from when more ' ..
         'remains. For large files, use offset and limit to read just the ' ..
         'relevant range. Output includes line numbers in cat -n format.',
     input_schema = {
         type = 'object',
         properties = {
             file_path = { type = 'string', description = 'Absolute or relative path to the file' },
-            offset = { type = 'number', description = '1-indexed start line (default 1)' },
-            limit = { type = 'number', description = 'Number of lines to read (default 2000; output is capped at ~50KB)' },
+            offset = { type = 'integer', minimum = 1, description = '1-indexed start line (default 1)' },
+            limit = { type = 'integer', minimum = 1, description = 'Number of lines to read (default 2000; output is capped at ~50KB)' },
         },
         required = { 'file_path' },
+        additionalProperties = false,
     },
     is_read_only = function() return true end,
     is_concurrency_safe = function() return true end,

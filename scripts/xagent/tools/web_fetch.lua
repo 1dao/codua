@@ -156,11 +156,12 @@ M.tool = {
         properties = {
             url = { type = 'string', description = 'The URL to fetch (http or https); may end in #anchor' },
             prompt = { type = 'string', description = 'What to look for in the page' },
-            offset = { type = 'integer', description =
+            offset = { type = 'integer', minimum = 0, description =
                 'Character offset into the converted page to start reading at (from a ' ..
                 'previous truncated result or its section list). Overrides #anchor.' },
         },
         required = { 'url' },
+        additionalProperties = false,
     },
     is_read_only = function() return true end,
 

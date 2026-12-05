@@ -21,10 +21,12 @@ return {
     input_schema = {
         type = 'object',
         properties = {
-            skill = { type = 'string', description = 'Name of the skill to execute (must match the registry).' },
+            skill = { type = 'string', pattern = '^[a-zA-Z0-9_-]+$',
+                description = 'Name of the skill to execute (must match the registry).' },
             args  = { type = 'string', description = 'Optional argument string substituted into $ARGUMENTS.' },
         },
         required = { 'skill' },
+        additionalProperties = false,
     },
     is_read_only = function() return false end,
 

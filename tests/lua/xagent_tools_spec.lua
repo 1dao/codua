@@ -707,6 +707,35 @@ spec.describe('text.head_tail', function()
     end)
 end)
 
+spec.describe('built-in tool schemas', function()
+    spec.it('declares closed objects and the supported parameter bounds', function()
+        local read = require('xagent.tools.read').input_schema
+        local fetch = require('xagent.tools.web_fetch').input_schema
+        local skill = require('xagent.tools.skill').input_schema
+        local todo = require('xagent.tools.todo_write').tool.input_schema
+        for _, schema in ipairs({ read, fetch, skill, todo, todo.properties.todos.items }) do
+            spec.equal(schema.additionalProperties, false)
+        end
+        for _, key in ipairs({ 'offset', 'limit' }) do
+            spec.equal(read.properties[key].type, 'integer')
+            spec.equal(read.properties[key].minimum, 1)
+        end
+        spec.equal(fetch.properties.offset.minimum, 0)
+        spec.equal(skill.properties.skill.pattern, '^[a-zA-Z0-9_-]+$')
+        spec.equal(table.concat(todo.properties.todos.items.properties.status.enum, ','),
+            'pending,in_progress,completed')
+    end)
+
+    spec.it('rejects invalid todo statuses without replacing the existing list', function()
+        local todo = require('xagent.tools.todo_write')
+        todo.tool.call({ todos = { { content = 'First task' } } })
+        spec.equal(todo.current()[1].status, 'pending')
+        local result = todo.tool.call({ todos = { { content = 'Second task', status = 'done' } } })
+        spec.equal(result.is_error, true)
+        spec.equal(todo.current()[1].content, 'First task')
+    end)
+end)
+
 spec.describe('Read tool', function()
     local read = require('xagent.tools.read')
     local tmp = (os.getenv('TEMP') or os.getenv('TMPDIR') or '.') .. '/xagent_read_spec.txt'

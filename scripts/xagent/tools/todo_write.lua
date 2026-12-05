@@ -34,14 +34,20 @@ M.tool = {
                     type = 'object',
                     properties = {
                         content = { type = 'string', description = 'The task (imperative)' },
-                        status = { type = 'string', description = 'pending | in_progress | completed' },
+                        status = {
+                            type = 'string',
+                            enum = { 'pending', 'in_progress', 'completed' },
+                            description = 'Current task status',
+                        },
                         activeForm = { type = 'string', description = 'Present-continuous form shown while active' },
                     },
                     required = { 'content', 'status' },
+                    additionalProperties = false,
                 },
             },
         },
         required = { 'todos' },
+        additionalProperties = false,
     },
     is_read_only = function() return false end,
 
@@ -51,6 +57,10 @@ M.tool = {
         end
         local list = {}
         for _, t in ipairs(input.todos) do
+            if type(t) ~= 'table' or (t.status ~= nil and not MARK[t.status]) then
+                return { content = 'Error: each todo must have a valid status (pending, in_progress, or completed)',
+                         is_error = true }
+            end
             list[#list + 1] = {
                 content = tostring(t.content or ''),
                 status = t.status or 'pending',
