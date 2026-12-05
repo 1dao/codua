@@ -23,11 +23,12 @@
       "children": [
         {"type": "panel", "id": "sidebar", "theme": "sidebar", "left": 0, "top": 0, "bottom": 0, "width": 300,
           "children": [
-            {"type": "label", "id": "caption", "theme": "heading", "left": 15, "top": 6, "width": 102, "height": 28, "text": "历史会话", "size": 15},
-            {"type": "edit", "id": "search", "theme": "field", "left": 12, "right": 67, "top": 38, "height": 27,
+            {"type": "label", "id": "caption", "theme": "heading", "left": 15, "right": 84, "top": 6, "height": 28, "text": "历史会话", "size": 15},
+            {"type": "edit", "id": "search", "theme": "field", "visible": false, "left": 12, "right": 84, "top": 6, "height": 28,
               "placeholder": "搜索会话或工作区"},
-            {"type": "button", "id": "collapse_sidebar", "theme": "sidebar_button", "right": 12, "top": 38, "width": 49, "height": 27, "text": "折叠", "radius": 6, "on_click": "chat.collapse_sidebar"},
-            {"type": "tree", "id": "history", "left": 12, "right": 12, "top": 74, "bottom": 16, "folders": true, "radius": 7, "on_select": "chat.history.open"}
+            {"type": "button", "id": "show_history_search", "theme": "sidebar_icon", "right": 48, "top": 6, "width": 30, "height": 28, "text": "⌕", "radius": 6, "on_click": "chat.show_history_search"},
+            {"type": "button", "id": "collapse_sidebar", "theme": "sidebar_icon", "right": 12, "top": 6, "width": 30, "height": 28, "text": "▾", "radius": 6, "on_click": "chat.collapse_sidebar"},
+            {"type": "tree", "id": "history", "left": 12, "right": 12, "top": 43, "bottom": 16, "folders": true, "radius": 7, "on_select": "chat.history.open"}
           ]
         },
         {"type": "panel", "id": "divider",

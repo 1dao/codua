@@ -50,6 +50,8 @@ static bool apply_theme(xui_window *window, const codua_theme *theme, char *erro
         {.name = "conversation_icon", .kind = XUI_STYLE_BUTTON, .value = {.button = {theme->background, hover, pressed, text, 14}}},
         {.name = "close", .kind = XUI_STYLE_BUTTON, .value = {.button = {theme->title, {234, 158, 160, 255}, {223, 127, 130, 255}, text, 14}}},
         {.name = "sidebar_button", .kind = XUI_STYLE_BUTTON, .value = {.button = {theme->sidebar, hover, pressed, text, 14}}},
+        {.name = "sidebar_icon", .kind = XUI_STYLE_BUTTON,
+            .value = {.button = {theme->sidebar, hover, pressed, theme->secondary, 20}}},
         {.name = "attach", .kind = XUI_STYLE_BUTTON, .value = {.button = {theme->field, hover, pressed, text, 14}}},
         {.name = "image_hit", .kind = XUI_STYLE_BUTTON, .value = {.button = {{0}, {255, 255, 255, 24}, {0, 0, 0, 32}, {0}, 14}}},
         {.name = "add", .kind = XUI_STYLE_BUTTON, .value = {.button = add}},

@@ -55,7 +55,8 @@ local layout = {
         {type = 'panel', id = 'conversation', children = {
             {type = 'label', id = 'title', left = 4, right = 210, top = 16, height = 36, text = '新对话', size = 18},
             {type = 'select', id = 'model', right = 16, top = 16, width = 184, height = 36},
-            {type = 'tree', id = 'transcript', left = 4, right = 16, top = 64, bottom = 142},
+            {type = 'tree', id = 'transcript', left = 4, right = 16, top = 64, bottom = 142,
+                on_select = 'chat.open_message_image'},
             {type = 'slot', id = 'composer', left = 4, right = 16, bottom = 58, height = 72},
             {type = 'label', id = 'status', left = 4, right = 202, bottom = 16, height = 32},
             button('reference', '引用文件', {right = 108, bottom = 16, width = 84, height = 32}),
@@ -124,6 +125,18 @@ function View:sync_history_selection()
     local enabled = item ~= nil and not self.busy
     if self.history_actions:is_enabled() ~= enabled then assert(self.history_actions:set_enabled(enabled)) end
     assert(self.window:set_text('pin', item and item.pinned and '取消置顶' or '置顶'))
+end
+
+function View:show_history_search(visible)
+    assert(self.history_search:set_visible(visible))
+    assert(self.history_caption:set_visible(not visible))
+    self.history_search_visible = visible
+    if visible then
+        assert(self.history_search:focus())
+    else
+        assert(self.history_caption:set_text(self.history_query and self.history_query ~= '' and
+            '历史会话 · 已筛选' or '历史会话'))
+    end
 end
 
 function View:show_history_prompt(action)
@@ -436,6 +449,16 @@ function View:show_transcript_menu(point)
     if err and not self:should_close() then assert(self.window:set_text('status', '无法复制选中文字。')) end
 end
 
+function View:copy_answer(event)
+    if self.history_prompt or self.zoomed_image or event.type ~= 'select' or
+        event.action ~= 'chat.open_message_image' then return false end
+    local answer = self.transcript_answers and self.transcript_answers[event.node_id]
+    if not answer then return false end
+    local copied = self.window:set_clipboard(answer)
+    assert(self.window:set_text(self.ids.status, copied and '已复制完整回答。' or '无法复制完整回答。'))
+    return true
+end
+
 function View:layout_welcome()
     if self.native_menu then self.native_menu:reflow() end
     local _, content_y, width = self.content:bounds()
@@ -501,6 +524,8 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     view.transcript = assert(window:find('transcript'))
     if native_theme then
         assert(view.transcript:set_tree_copy_enabled(true))
+        view.history_search = assert(window:find('search'))
+        view.history_caption = assert(window:find('caption'))
         view.transcript_panel = assert(window:find('transcript_frame'))
         view.image_draft = assert(window:find('image_draft'))
         view.body = assert(window:find('body'))
@@ -591,16 +616,18 @@ function View:step()
                 if event.type == 'file_drag_enter' then self:set_file_drag(true)
                 else self:drop_file(event.path) end
             end
-        elseif self:handle_image_viewer(event) then
+        elseif self:copy_answer(event) or self:handle_image_viewer(event) then
         elseif self.native_layout and event.type == 'click' and event.action == 'chat.show_sidebar' then
             local collapsed = not self.history_collapsed
             assert(self.window:set_splitter_collapsed('divider', collapsed))
             self.history_collapsed = collapsed
             self:layout_welcome()
+        elseif self.native_layout and event.type == 'click' and event.action == 'chat.show_history_search' then
+            if not self.history_collapsed then self:show_history_search(true) end
         elseif self.native_layout and event.type == 'click' and event.action == 'chat.collapse_sidebar' then
             self.sessions_collapsed = not self.sessions_collapsed
             self.history_search_expanded = false
-            assert(self.window:set_text('collapse_sidebar', self.sessions_collapsed and '展开' or '折叠'))
+            assert(self.window:set_text('collapse_sidebar', self.sessions_collapsed and '▸' or '▾'))
             self:refresh_history(self.history_source, true)
             self:sync_history_selection()
         elseif self.history_prompt then
@@ -660,6 +687,9 @@ function View:step()
         self.native_menu:poll_watch()
         self.native_menu:poll_logs()
         self.native_menu:poll_mcp()
+    end
+    if self.history_search_visible and (self.history_collapsed or not self.history_search:has_focus()) then
+        self:show_history_search(false)
     end
     return true
 end
@@ -725,9 +755,11 @@ end
 
 local function message_sections(role, content, image_texture)
     local sections, parts = {}, {}
+    local answer = role == 'assistant' and {} or nil
     local function flush()
         if #parts == 0 then return end
         local cleaned = rich_text.clean(table.concat(parts, '\n'), role == 'assistant')
+        if answer and cleaned:find('%S') then answer[#answer + 1] = cleaned end
         sections[#sections + 1] = {role = role,
             rows = role == 'assistant' and rich_text.blocks(cleaned) or {{label = cleaned}}}
         parts = {}
@@ -770,7 +802,7 @@ local function message_sections(role, content, image_texture)
         end
     end
     flush()
-    return sections
+    return sections, answer and #answer > 0 and table.concat(answer, '\n') or nil
 end
 
 function View:render_transcript(current, partial)
@@ -787,7 +819,8 @@ function View:render_transcript(current, partial)
         local content = message.content
         local cached = self.transcript_blocks[message]
         if not cached or cached.content ~= content or cached.role ~= role then
-            cached = {content = content, role = role, sections = message_sections(role, content, self.image_texture)}
+            local sections, answer = message_sections(role, content, self.image_texture)
+            cached = {content = content, role = role, sections = sections, answer = answer}
             self.transcript_blocks[message] = cached
         end
         frame[index] = cached
@@ -796,10 +829,15 @@ function View:render_transcript(current, partial)
     if not changed then return true end
 
     local generation = switching and self.transcript_generation + 1 or self.transcript_generation
-    local prefix, rows, images = generation .. ':', {}, {}
+    local prefix, rows, images, answers = generation .. ':', {}, {}, {}
     for index, message in ipairs(frame) do
         for section_index, section in ipairs(message.sections) do
             append_message(rows, prefix .. index .. ':' .. section_index, section.role, section.rows, palette, images)
+        end
+        if message.answer then
+            local id = prefix .. index .. ':copy'
+            rows[#rows] = {id = id, label = '', kind = 'copy_action'}
+            answers[id] = message.answer
         end
     end
     if partial and partial ~= '' then
@@ -813,6 +851,7 @@ function View:render_transcript(current, partial)
         self.transcript_frame, self.transcript_partial = frame, partial
         self.transcript_palette = palette
         self.transcript_images = images
+        self.transcript_answers = answers
     end
     return ok, err
 end

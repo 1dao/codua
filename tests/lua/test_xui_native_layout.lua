@@ -12,8 +12,8 @@ local image_data = 'iVBORw0KGgoAAAANSUhEUgAAAIAAAABgCAYAAADVenpJAAAAvUlEQVR42u3S
     'JAAAgAASAABIAAEAACQAAIAAEgAASAABAAAkAACAABIAAEgAAQAAJAAAgAASAABIAAEAACQAAIAABMAMAIAASAABAAAkAACABl9MLVNoIDUr53AAAAAElFTkSuQmCC'
 local png = assert(utils.base64_decode(image_data))
 local paste_queue, transcript_height = {}, nil
-local message_image_id
-local partial, final = '已显示的片段', '完整回复'
+local message_image_id, answer_copy_id, clipboard
+local partial, final = '已显示的片段', '完整回复 **粗体**\n\n```lua\nreturn 1\n```'
 local app, window, turn, send, activity, button, models
 local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
 local sidebar_width
@@ -190,9 +190,13 @@ return {
                     if id ~= 'transcript' then return widget end
                     return setmetatable({
                         set_rich_nodes = function(_, rows, mode)
-                            message_image_id = nil
+                            message_image_id, answer_copy_id = nil, nil
                             for _, row in ipairs(rows) do
                                 if row.image then message_image_id = row.id end
+                                if row.kind == 'copy_action' then
+                                    assert(row.label == '')
+                                    answer_copy_id = row.id
+                                end
                             end
                             return widget:set_rich_nodes(rows, mode)
                         end,
@@ -201,6 +205,7 @@ return {
                     end})
                 end,
                 show_form = show_form,
+                set_clipboard = function(_, value) clipboard = value; return true end,
                 select_folder = function() return utils.cwd() .. '/' .. dir end,
                 popup_menu_at = function(_, items, anchor, alignment)
                     local pick = assert(table.remove(menu_picks, 1))
@@ -267,6 +272,13 @@ return {
             local _, _, width = window:find('sidebar'):bounds()
             assert(width == sidebar_width)
             assert(window:find('conversation'):bounds() == sidebar_width + 8)
+            local search_x, search_y, search_width = window:find('show_history_search'):bounds()
+            local collapse_x, collapse_y, collapse_width = window:find('collapse_sidebar'):bounds()
+            local _, caption_y = window:find('caption'):bounds()
+            assert(collapse_y == search_y and search_y == caption_y)
+            assert(search_x + search_width < collapse_x and collapse_x + collapse_width == width - 12)
+            assert(window:find('collapse_sidebar'):get_text() == '▾')
+            assert(not window:find('search'):focus())
             send = {type = 'click', id = 'start_project', action = 'chat.start_project'}
             phase = 'starter'
         elseif phase == 'starter' then
@@ -354,6 +366,11 @@ return {
             local start = assert(raw:find(image_data, 1, true))
             assert(not raw:find(image_data, start + #image_data, true))
             assert(window:find('history'):get_selection())
+            send = {type = 'select', action = 'chat.open_message_image', node_id = assert(answer_copy_id)}
+            phase = 'answer_copied'
+        elseif phase == 'answer_copied' then
+            assert(clipboard == final)
+            assert(activity:get_text() == '已复制完整回答。')
             send = {type = 'select', action = 'chat.open_message_image', node_id = assert(message_image_id)}
             phase = 'message_image_viewer'
         elseif phase == 'message_image_viewer' then
@@ -362,10 +379,27 @@ return {
             phase = 'message_image_closed'
         elseif phase == 'message_image_closed' then
             assert(window:find('transcript'):has_focus())
+            send = {type = 'click', id = 'show_history_search', action = 'chat.show_history_search'}
+            phase = 'search_open'
+        elseif phase == 'search_open' then
+            assert(window:find('search'):has_focus())
+            assert(window:find('search'):set_text('no-match-for-fixture'))
             send = {type = 'change', id = 'search', text = 'no-match-for-fixture'}
             phase = 'filtered'
         elseif phase == 'filtered' then
             assert(window:find('history'):get_selection() == nil)
+            assert(window:find('editor'):focus())
+            phase = 'search_hidden'
+        elseif phase == 'search_hidden' then
+            assert(not window:find('search'):focus())
+            assert(window:find('history'):get_selection() == nil)
+            assert(window:find('caption'):get_text() == '历史会话 · 已筛选')
+            send = {type = 'click', id = 'show_history_search', action = 'chat.show_history_search'}
+            phase = 'search_reopened'
+        elseif phase == 'search_reopened' then
+            assert(window:find('search'):has_focus())
+            assert(window:find('search'):get_text() == 'no-match-for-fixture')
+            assert(window:find('search'):set_text(''))
             send = {type = 'change', id = 'search', text = ''}
             phase = 'unfiltered'
         elseif phase == 'unfiltered' then
@@ -374,13 +408,12 @@ return {
             phase = 'sessions_collapsed'
         elseif phase == 'sessions_collapsed' then
             local _, _, width = window:find('sidebar'):bounds()
-            assert(width == sidebar_width and window:find('collapse_sidebar'):get_text() == '展开')
-            assert(window:find('search'):focus())
+            assert(width == sidebar_width and window:find('collapse_sidebar'):get_text() == '▸')
             send = {type = 'click', action = 'chat.collapse_sidebar'}
             phase = 'sessions_expanded'
         elseif phase == 'sessions_expanded' then
             local _, _, width = window:find('sidebar'):bounds()
-            assert(width == sidebar_width and window:find('collapse_sidebar'):get_text() == '折叠')
+            assert(width == sidebar_width and window:find('collapse_sidebar'):get_text() == '▾')
             menu_picks = {{'main_menu', 5, 2}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'models'
