@@ -36,7 +36,7 @@ set "XUI_OBJ=%OBJ%\xui"
 set "XUI_LIB=%XUI_OBJ%\xui_window.lib"
 call :prepare_objects "%XUI_OBJ%" || exit /b 1
 cl %CFLAGS% /Ixui /MP /c /Fo"%XUI_OBJ%\\" ^
-    xui\ui.c xui\ui_tree.c xui\utils.c xui\layout.c xui\json.c ^
+    xui\ui.c xui\ui_tree.c xui\utils.c xui\markdown.c xui\layout.c xui\json.c ^
     xui\win32_input.c xui\win32.c xui\d3d11_renderer.c xui\d3d11_sdk.c ^
     xui\xui.c xui\xui_host_win32.c || exit /b 1
 lib /nologo /OUT:"%XUI_LIB%" "%XUI_OBJ%\*.obj" || exit /b 1
