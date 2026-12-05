@@ -4,7 +4,7 @@ pushd "%~dp0" || exit /b 1
 
 set "TARGET=%~1"
 if not defined TARGET set "TARGET=xnet"
-if /i "%TARGET%"=="gui" set "TARGET=xnet"
+if /i "%TARGET%"=="gui" set "TARGET=xui_dll"
 if /i "%TARGET%"=="native_ui" set "TARGET=codua"
 if /i "%TARGET%"=="help" goto help
 for %%T in (xnet xui_dll xui codua all) do if /i "%TARGET%"=="%%T" goto build

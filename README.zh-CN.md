@@ -47,10 +47,10 @@ XAGENT_AUTH_TOKEN=your-api-token
 
 ### xnet 和 raygui GUI
 
-安装带 C++ 桌面开发组件和 Windows SDK 的 Visual Studio 或 Build Tools。运行时构建使用 MSVC x64，生成 `bin/xnet.exe`。
+安装带 C++ 桌面开发组件和 Windows SDK 的 Visual Studio 或 Build Tools。GUI 构建会生成 `bin/xnet.exe` 和提供 Markdown 解析的 `tools/xui.dll`。
 
 ```powershell
-.\build.bat
+.\build.bat gui
 ```
 
 仓库提供 `tools/raygui.dll`。它依赖同架构的 Lua 5.5 DLL。如果系统的 DLL 搜索路径中没有 `lua55.dll`，可从 [xlua_raygui](https://github.com/1dao/xlua_raygui) 取用并放到 `bin/`。
@@ -118,6 +118,7 @@ git clone --branch v5.5.0 --depth 1 https://github.com/lua/lua.git ../lua-5.5
 make -C ../raylib/src PLATFORM=PLATFORM_DESKTOP RAYLIB_LIBTYPE=STATIC
 make -C ../xlua_raygui LUA_INCLUDE_DIR="$(cd ../lua-5.5 && pwd)"
 cp ../xlua_raygui/raygui.so tools/raygui.so
+make gui
 ./bin/xnet scripts/xagent/gui.lua
 ```
 

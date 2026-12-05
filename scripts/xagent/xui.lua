@@ -3,6 +3,8 @@ package.path = 'scripts/?.lua;' .. package.path
 
 local router = dofile('scripts/core/share/xrouter.lua')
 local fs = dofile('scripts/core/share/xfs.lua')
+local module_path = fs.is_windows and 'tools/?.dll' or 'tools/?.so;xui/bin/lua/?.so'
+package.cpath = module_path .. ';' .. package.cpath
 local text = dofile('scripts/core/share/xtext.lua')
 local xpath = dofile('scripts/core/share/xpath.lua')
 local process = require('xagent.proc.subprocess')
@@ -332,8 +334,6 @@ local function update()
 end
 
 local function init()
-    local module_path = fs.is_windows and 'tools/?.dll' or 'xui/bin/lua/?.so'
-    package.cpath = module_path .. ';' .. package.cpath
     local frontend = xutils.get_config('XUI_FRONTEND') or ''
     assert(frontend == '' or frontend == 'lua' or frontend == 'native' or frontend == 'layout',
         'XUI_FRONTEND must be native, lua or layout')

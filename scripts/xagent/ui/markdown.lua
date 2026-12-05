@@ -9,7 +9,7 @@
 
 local xtext = dofile('scripts/core/share/xtext.lua')
 local source = require('xagent.ui.source_highlighter')
-local parser = require('xui.xlua.xui_markdown')
+local parser = package.preload.xui_markdown and require('xui_markdown') or require('xui').markdown
 
 local M = {}
 
@@ -23,6 +23,7 @@ M.palette = {
     table   = { 196, 192, 210, 255 },   -- | table | rows
 }
 M.code_bg = { 34, 36, 42, 255 }
+M.rich_rows = parser.rich_rows
 
 -- Expand tabs before lexing so wrapping and byte spans use identical text.
 local function code_row(block, line, number)

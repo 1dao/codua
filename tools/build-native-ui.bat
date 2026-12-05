@@ -24,8 +24,9 @@ exit /b 0
 
 :build_dll
 cl %CFLAGS% /Icore\3rd /Ixui /c tools\codua_lua_xui.c /Fo"%OBJ%\lua_xui_dll.obj" || exit /b 1
+cl %CFLAGS% /Icore\3rd /c xui\xlua\lua_xui_markdown.c /Fo"%OBJ%\lua_xui_markdown_dll.obj" || exit /b 1
 rc /nologo /d XUI_MANIFEST_ID=2 /i xui\examples /fo "%OBJ%\xui_dll.res" xui\examples\win32_manifest.rc || exit /b 1
-link /nologo /DLL /MANIFEST:NO /OUT:"%OBJ%\xui.dll" "%OBJ%\lua_xui_dll.obj" "%OBJ%\xui_dll.res" "%XUI_LIB%" core\bin\xnet_lua.lib %XUI_LIBS% windowscodecs.lib || exit /b 1
+link /nologo /DLL /MANIFEST:NO /OUT:"%OBJ%\xui.dll" "%OBJ%\lua_xui_dll.obj" "%OBJ%\lua_xui_markdown_dll.obj" "%OBJ%\xui_dll.res" "%XUI_LIB%" core\bin\xnet_lua.lib %XUI_LIBS% windowscodecs.lib || exit /b 1
 copy /y "%OBJ%\xui.dll" "tools\xui.dll" >nul || exit /b 1
 echo Built "%CD%\tools\xui.dll"
 exit /b 0
@@ -68,7 +69,7 @@ exit /b 0
 set "APP_OBJ=%OBJ%\codua"
 call :prepare_objects "%APP_OBJ%" || exit /b 1
 cl %CFLAGS% %XNET_WARNINGS% %XNET_FLAGS% %XNET_INCS% /Ixui /DCODUA_LAYOUT_UI /DXUI_LUA_STATIC /c /Fo"%APP_OBJ%\\" ^
-    tools\codua_xui_main.c layout\main.c layout\theme.c layout\images.c tools\codua_lua_xui.c || exit /b 1
+    tools\codua_xui_main.c layout\main.c layout\theme.c layout\images.c tools\codua_lua_xui.c xui\xlua\lua_xui_markdown.c || exit /b 1
 link /nologo /MANIFEST:NO /OUT:"%OBJ%\codua.exe" "%APP_OBJ%\*.obj" ^
     "%RUNTIME_OBJ%\*.obj" "%RUNTIME_OBJ%\mbedtls\*.obj" "%RUNTIME_OBJ%\libdeflate\*.obj" ^
     "%OBJ%\codua.res" "%XUI_LIB%" %XNET_LIBS% %XUI_LIBS% windowscodecs.lib || exit /b 1
@@ -83,7 +84,7 @@ set "APP_OBJ=%OBJ%\chat"
 call :prepare_objects "%APP_OBJ%" || exit /b 1
 cl %CFLAGS% %XNET_WARNINGS% %XNET_FLAGS% %XNET_INCS% /DXUI_LUA_STATIC /c tools\codua_xui_main.c /Fo"%APP_OBJ%\codua_xui_main.obj" || exit /b 1
 cl %CFLAGS% /Ixui /Icore\3rd /DXUI_LUA_STATIC /c /Fo"%APP_OBJ%\\" ^
-    xui\examples\lua_chat.c xui\examples\win32_tests.c xui\examples\win32_host.c ^
+    xui\xlua\lua_xui_markdown.c xui\examples\lua_chat.c xui\examples\win32_tests.c xui\examples\win32_host.c ^
     xui\examples\win32_controls.c xui\examples\win32_inspector.c xui\examples\win32_settings.c ^
     xui\examples\win32_workspace.c xui\examples\workspace_directory.c xui\examples\chat_view.c xui\examples\chat_session.c ^
     xui\examples\chat_protocol.c xui\examples\chat_history.c || exit /b 1

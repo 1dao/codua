@@ -1,5 +1,6 @@
 #include "xpoll.h"
 #include "3rd/minilua.h"
+#include "../xui/xlua/lua_xui_markdown.h"
 
 #ifdef CODUA_LAYOUT_UI
 #include "win32.h"
@@ -13,6 +14,8 @@ static void open_codua_libraries(lua_State *lua)
 {
     luaL_openlibs(lua);
     luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+    lua_pushcfunction(lua, xui_lua_open_markdown);
+    lua_setfield(lua, -2, "xui_markdown");
 #ifdef CODUA_LAYOUT_UI
     lua_pushcfunction(lua, luaopen_codua_native_view);
     lua_setfield(lua, -2, "codua_native_view");

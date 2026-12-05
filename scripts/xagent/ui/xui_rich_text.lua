@@ -1,6 +1,5 @@
 local markdown = require('xagent.ui.markdown')
 local source = require('xagent.ui.source_highlighter')
-local parser = require('xui.xlua.xui_markdown')
 local text = dofile('scripts/core/share/xtext.lua')
 local M = {}
 
@@ -11,7 +10,7 @@ function M.clean(value, keep_tabs)
 end
 
 function M.blocks(value)
-    return parser.rich_rows(value, function(code, language)
+    return markdown.rich_rows(value, function(code, language)
         return source.tokenize(code, source.fence(language))
     end)
 end

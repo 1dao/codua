@@ -4,6 +4,7 @@
 -- Run via: bin/xnet tests/lua/xagent_tools_spec.lua
 
 package.path = 'scripts/?.lua;' .. package.path
+package.cpath = 'tools/?.dll;tools/?.so;xui/bin/lua/?.so;' .. package.cpath
 
 local spec = dofile('tests/lua/spec_helper.lua')
 local edit_core = require('xagent.tools.edit_core')
@@ -174,7 +175,7 @@ spec.describe('markdown', function()
     local P = markdown.palette
 
     spec.it('produces standalone xui rows with stable IDs and UTF-8 spans', function()
-        local parser = require('xui.xlua.xui_markdown')
+        local parser = require('xui').markdown
         local rows = parser.rich_rows('# 标题\r\n**中🙂**\r\n~~~lua\r\nreturn 1\r\n~~~')
         spec.equal(rows[1].kind, 'heading')
         spec.equal(rows[2].id, '2')

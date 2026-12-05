@@ -15,4 +15,8 @@ xnet:
 	install -m 755 core/bin/xnet bin/xnet
 
 gui: xnet
+ifeq ($(shell uname -s),Darwin)
+	$(MAKE) -C xui XNET_ROOT=../core lua
+	install -m 755 xui/bin/lua/xui.so tools/xui.so
+endif
 endif

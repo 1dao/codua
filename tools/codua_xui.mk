@@ -10,7 +10,7 @@ CODUA_RUNNER := ../tools/codua_xui_main.c
 CODUA_RUNTIME_SOURCES := $(XNET_LUA_SRC) $(XNET_DEBUG_SRC) $(XNET_UTIL_SRC) $(XNET_HTTPS_SRC) $(XNET_CRYPTO_SRC) $(RPMALLOC_SRC)
 CODUA_LAYOUT_APP := ../bin/codua.exe
 CODUA_LAYOUT_BUILD := $(BIN_DIR)/codua_build.exe
-CODUA_LAYOUT_SOURCES := ../layout/main.c ../layout/theme.c ../layout/images.c ../xui/xlua/lua_xui.c
+CODUA_LAYOUT_SOURCES := ../layout/main.c ../layout/theme.c ../layout/images.c ../xui/xlua/lua_xui.c ../xui/xlua/lua_xui_markdown.c
 CODUA_WINDOW_LIB := $(XUI_LIB_DIR)/libxui_window.a
 
 .PHONY: codua_xui codua
