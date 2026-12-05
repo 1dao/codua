@@ -57,6 +57,21 @@ local function run_tests()
     check('Bash keeps quoted spacing',
         tostring(b4.content):find('a b c', 1, true) ~= nil, tostring(b4.content))
 
+    if IS_WIN then
+        local function chinese_output(encoding)
+            local command = 'powershell -NoProfile -Command "[Console]::OutputEncoding='
+                .. '[Text.Encoding]::GetEncoding(' .. encoding .. '); '
+                .. 'Write-Output ([string][char]0x4e2d + [char]0x6587)"'
+            return bash.call({ command = command }, ctx)
+        end
+        local gbk = chinese_output(936)
+        check('Bash decodes Windows PowerShell GBK output',
+            not gbk.is_error and gbk.content == '中文\n', xutils.hex_encode(gbk.content))
+        local utf8_result = chinese_output(65001)
+        check('Bash preserves Windows PowerShell UTF-8 output',
+            not utf8_result.is_error and utf8_result.content == '中文\n', xutils.hex_encode(utf8_result.content))
+    end
+
     -- Long output keeps both ends (first error near the top, summary at the
     -- bottom) and drops the middle instead of the whole tail.
     local big = FIXTURE_DIR .. '/bash_big_output.txt'

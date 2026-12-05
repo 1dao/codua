@@ -6,7 +6,9 @@
 
 local subprocess = require('xagent.proc.subprocess')
 local text = dofile('scripts/core/share/xtext.lua')
+local xutils = require('xutils')
 
+local IS_WIN = package.config:sub(1, 1) == '\\'
 local DEFAULT_TIMEOUT_MS = 120000
 -- Output is resent on every later turn, so keep a bounded slice: the head
 -- (the command echo and usually the first error) and the tail (the summary and
@@ -43,6 +45,11 @@ return {
         end
 
         local out = r.stdout or ''
+        -- Windows PowerShell can write GBK to redirected stdout. Decode
+        -- before clipping the output or the tool runner replaces invalid bytes.
+        if IS_WIN and xutils.to_utf8 and not utf8.len(out) then
+            out = xutils.to_utf8(out, 'auto') or out
+        end
         if #out > HEAD_BYTES + TAIL_BYTES then
             out = text.head_tail(out, HEAD_BYTES, TAIL_BYTES)
                 .. string.format('\n[output truncated: %d bytes total]', #r.stdout)
