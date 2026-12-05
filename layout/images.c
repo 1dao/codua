@@ -1,4 +1,5 @@
 #include "images.h"
+#include "image_win32.h"
 #include "3rd/minilua.h"
 #include "xlua/lua_xui.h"
 
@@ -10,7 +11,7 @@ static xui_window *bound_window(lua_State *lua)
 
 bool codua_attach_image_paste(xui_window *window)
 {
-    return _xui_lua_enable_image_paste(window, xui_window_find(window, "editor"));
+    return xui_window_win32_enable_image_paste(window, xui_window_find(window, "editor"));
 }
 
 int codua_take_image_paste(lua_State *lua)
