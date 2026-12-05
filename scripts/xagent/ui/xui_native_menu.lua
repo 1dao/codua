@@ -1,5 +1,5 @@
-local xui = require('xui')
-local directory_browser = require('xui.xlua.xui_directory')
+local directory_browser = require('xagent.ui.workspace_directory')
+local xutils = require('xutils')
 local xwatch = require('xwatch')
 local text = dofile('scripts/core/share/xtext.lua')
 local path = dofile('scripts/core/share/xpath.lua')
@@ -141,7 +141,7 @@ function Menu:show(page, refresh, catalog)
         self:watch(directory)
         description = directory
         local parent = directory ~= self.view.workspace and path.dirname(directory) or nil
-        local entries = xui.list_directory(directory)
+        local entries = xutils.list_dir(directory)
         if not entries then description = '无法读取目录。' end
         rows, self.entries, folder_ids = directory_browser.rows(directory, entries, parent, clean)
     else

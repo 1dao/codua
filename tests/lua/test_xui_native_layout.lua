@@ -21,7 +21,7 @@ local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
 local sidebar_width
 local menu_picks = {}
 local palette_opened = false
-local watch_file = dir .. '/watch-fixture.txt'
+local watch_file = dir .. '/监控文件🙂.txt'
 local drop_image_file = dir .. '/drop-fixture.png'
 local models_file = dir .. '/models.json'
 local mcp_file = dir .. '/mcp.json'
@@ -37,9 +37,10 @@ return {
     __init = function()
         local xui = require('xui')
         local app_paths = {}
-        for _, entry in ipairs(assert(xui.list_directory('.'))) do app_paths[entry.name] = entry end
-        assert(app_paths.layout.directory and not app_paths.Makefile.directory)
-        assert(not xui.list_directory(dir))
+        for _, entry in ipairs(assert(utils.list_dir('.'))) do app_paths[entry.name] = entry end
+        assert(app_paths.layout.dir and not app_paths.Makefile.dir)
+        assert(not utils.list_dir(dir))
+        assert(xui.list_directory == nil)
         local scroll_probe = assert(xui.open(210, 150, 'Scroll panel test'))
         assert(scroll_probe:load_layout([[
             {"type":"panel","id":"page","width":180,"height":120,"flow":"column","scroll":"vertical","gap":8,

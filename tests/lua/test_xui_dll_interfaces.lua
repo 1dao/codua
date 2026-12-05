@@ -14,6 +14,7 @@ return {
     __init = function()
         local ok, failure = xpcall(function()
             assert(not package.preload.xui)
+            assert(xui.list_directory == nil)
             assert(fs.write_file(fixture, png))
             local bytes, media = xui.read_image_file(fixture)
             assert(bytes == png and media == 'image/png')

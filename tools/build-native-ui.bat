@@ -85,7 +85,7 @@ cl %CFLAGS% %XNET_WARNINGS% %XNET_FLAGS% %XNET_INCS% /DXUI_LUA_STATIC /c tools\c
 cl %CFLAGS% /Ixui /Icore\3rd /DXUI_LUA_STATIC /c /Fo"%APP_OBJ%\\" ^
     xui\examples\lua_chat.c xui\examples\win32_tests.c xui\examples\win32_host.c ^
     xui\examples\win32_controls.c xui\examples\win32_inspector.c xui\examples\win32_settings.c ^
-    xui\examples\win32_workspace.c xui\examples\chat_view.c xui\examples\chat_session.c ^
+    xui\examples\win32_workspace.c xui\examples\workspace_directory.c xui\examples\chat_view.c xui\examples\chat_session.c ^
     xui\examples\chat_protocol.c xui\examples\chat_history.c || exit /b 1
 link /nologo /MANIFEST:NO /SUBSYSTEM:CONSOLE /OUT:"%OBJ%\codua_xui.exe" "%APP_OBJ%\*.obj" ^
     "%RUNTIME_OBJ%\*.obj" "%RUNTIME_OBJ%\mbedtls\*.obj" "%RUNTIME_OBJ%\libdeflate\*.obj" ^

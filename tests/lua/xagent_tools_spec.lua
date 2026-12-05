@@ -152,12 +152,12 @@ spec.describe('transcript.wrap', function()
     end)
 end)
 
-spec.describe('xui directory rows', function()
+spec.describe('workspace directory rows', function()
     spec.it('groups directories, sorts names and keeps their original paths', function()
-        local browser = require('xui.xlua.xui_directory')
+        local browser = require('xagent.ui.workspace_directory')
         local rows, paths, folders = browser.rows('/root/project/', {
-            {name = 'zzz', directory = true}, {name = 'B.txt'}, {name = 'a.txt'},
-            {name = 'ABC', directory = true}, {name = '..', directory = true},
+            {name = 'zzz', dir = true}, {name = 'B.txt'}, {name = 'a.txt'},
+            {name = 'ABC', dir = true}, {name = '..', dir = true},
         }, '/root')
         spec.equal(#rows, 5)
         spec.equal(rows[1].label, '..')
