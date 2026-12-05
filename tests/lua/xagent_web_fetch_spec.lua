@@ -253,7 +253,10 @@ spec.describe('web_fetch.render', function()
     end)
 
     spec.it('jumps to a #fragment', function()
-        local out = web_fetch.render(page, { url = opts.url, status = 200, content_type = 'text/html', fragment = 'fmt' })
+        local options = { url = opts.url, status = 200, content_type = 'text/html', fragment = 'fmt' }
+        local out = web_fetch.render(page, options)
+        options.offset = require('xutils').json_null
+        spec.equal(web_fetch.render(page, options), out)
         spec.contains(out, '[from #fmt; ')
         spec.contains(out, '\n\n## Format\n\nformat text')
     end)

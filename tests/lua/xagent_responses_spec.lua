@@ -7,6 +7,24 @@ local function event(decoder, kind, value)
     decoder:on_sse(kind, json.json_pack(value))
 end
 spec.describe('Responses codec', function()
+    spec.it('separates opted-in and non-strict schemas in the same request', function()
+        local fetch = require('xagent.tools.web_fetch')
+        local tools = {
+            fetch,
+            { name = 'External', input_schema = { type = 'object', properties = {} } },
+        }
+        local body = json.json_unpack(codec.build_request({ auth_type = 'chatgpt' }, { tools = tools }).body)
+        local schema = body.tools[1].parameters
+        spec.equal(body.tools[1].strict, true)
+        spec.equal(table.concat(schema.required, ','), 'offset,prompt,url')
+        spec.equal(schema.properties.offset.anyOf[1].minimum, 0)
+        spec.equal(schema.properties.offset.anyOf[2].type, 'null')
+        spec.equal(body.tools[2].strict, false)
+        local opted_out = json.json_unpack(codec.build_request({ strict_tools = false }, { tools = tools }).body)
+        spec.equal(opted_out.tools[1].strict, false)
+        spec.equal(#opted_out.tools[1].parameters.required, 1)
+    end)
+
     spec.it('builds Codex requests without API-only output limits', function()
         local req = codec.build_request({auth_type='chatgpt', model='test', api_key='test-token', account_id='account'},
             {messages={{role='user',content='hi'}},system='instructions', max_tokens=50,

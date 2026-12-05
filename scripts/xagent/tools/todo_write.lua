@@ -20,6 +20,7 @@ end
 
 M.tool = {
     name = 'TodoWrite',
+    strict = true,
     description =
         'Create or update the task list for the current work. Pass the FULL list ' ..
         'each time (it replaces the previous one). Use it to plan and track multi-' ..
@@ -64,7 +65,7 @@ M.tool = {
             list[#list + 1] = {
                 content = tostring(t.content or ''),
                 status = t.status or 'pending',
-                activeForm = t.activeForm,
+                activeForm = type(t.activeForm) == 'string' and t.activeForm or nil,
             }
         end
         M.todos = list

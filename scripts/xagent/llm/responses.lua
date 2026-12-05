@@ -1,6 +1,7 @@
 -- Responses wire codec. Internal history stays in the agent's block format.
 local json = require('xutils')
 local common = require('xagent.llm.common')
+local function_schema = require('xagent.llm.function_schema')
 local M = {}
 
 function M.endpoint(base)
@@ -82,9 +83,11 @@ function M.build_request(cfg, params)
     if cfg.reasoning_effort and cfg.reasoning_effort ~= '' then body.reasoning = { effort = cfg.reasoning_effort } end
     if params.tools and #params.tools > 0 then
         body.tools = {}
+        local supports_strict = function_schema.supports_strict(cfg, body.model)
         for _, t in ipairs(params.tools) do
+            local parameters, strict = function_schema.parameters(t, supports_strict)
             body.tools[#body.tools + 1] = { type = 'function', name = t.name, description = t.description,
-                parameters = t.input_schema, strict = false }
+                parameters = parameters, strict = strict }
         end
         body.parallel_tool_calls = true
     end

@@ -225,7 +225,16 @@ function M.build_request(cfg, params)
         system = blocks
     end
     if system then payload.system = system end
-    if params.tools and #params.tools > 0 then payload.tools = params.tools end
+    if params.tools and #params.tools > 0 then
+        payload.tools = {}
+        for i, tool in ipairs(params.tools) do
+            if tool.strict ~= nil then
+                tool = copy(tool)
+                tool.strict = nil
+            end
+            payload.tools[i] = tool
+        end
+    end
     if params.tool_choice then payload.tool_choice = params.tool_choice end
     if oauth then oauth_tools(payload) end
 

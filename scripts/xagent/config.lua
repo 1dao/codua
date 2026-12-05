@@ -87,6 +87,15 @@ function M.parse_prompt_cache(v)
     return nil
 end
 
+local function parse_strict_tools(value)
+    if type(value) == 'boolean' then return value end
+    if type(value) == 'string' then
+        local flag = trim(value):lower()
+        if flag == 'true' or flag == '1' then return true end
+        if flag == 'false' or flag == '0' then return false end
+    end
+end
+
 -- Build one profile from keys with the given numeric suffix ('' = base).
 -- shared_token is the base XAGENT_AUTH_TOKEN (+ env), used when a numbered
 -- profile has no token of its own. Returns the cfg table, or nil when a numbered
@@ -120,6 +129,7 @@ local function build(suffix, shared_token)
         api_format = api_format,
         auth_style = cfg('XAGENT_AUTH_STYLE' .. suffix) or M.infer_auth_style(base_url, api_format),
         max_tokens_param = cfg('XAGENT_MAX_TOKENS_PARAM' .. suffix),
+        strict_tools = parse_strict_tools(cfg('XAGENT_STRICT_TOOLS' .. suffix)),
         name       = cfg('XAGENT_NAME' .. suffix),   -- explicit label (nil → derived below)
         proxy_own  = cfg('XAGENT_PROXY' .. suffix),
         prompt_cache = M.parse_prompt_cache(cfg('XAGENT_PROMPT_CACHE' .. suffix)),
@@ -213,7 +223,7 @@ local function write_store(store)
         clean[#clean + 1] = { id = m.id or new_id(), name = m.name, base_url = m.base_url,
             model = m.model, api_format = m.api_format, auth_style = m.auth_style,
             max_tokens_param = m.max_tokens_param, api_key = m.api_key, proxy = m.proxy,
-            prompt_cache = m.prompt_cache, auth_type = m.auth_type }
+            prompt_cache = m.prompt_cache, auth_type = m.auth_type, strict_tools = m.strict_tools }
     end
     local out = { models = clean }
     if next(store.overrides) then out.overrides = store.overrides end
@@ -234,6 +244,7 @@ function M.load_user_models()
             model      = m.model,
             api_format = api_format,
             max_tokens_param = m.max_tokens_param,
+            strict_tools = parse_strict_tools(m.strict_tools),
             auth_style = m.auth_style or M.infer_auth_style(m.base_url, api_format),
             api_key    = m.api_key,
             auth_type  = m.auth_type,
@@ -265,6 +276,7 @@ function M.add_user_model(m)
         api_key    = nonblank(m.api_key),
         proxy      = nonblank(m.proxy),
         auth_type  = nonblank(m.auth_type),
+        strict_tools = parse_strict_tools(m.strict_tools),
     }
     return write_store(store)
 end

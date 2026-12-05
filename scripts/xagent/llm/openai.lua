@@ -26,6 +26,7 @@
 
 local xutils = require('xutils')
 local common = require('xagent.llm.common')
+local function_schema = require('xagent.llm.function_schema')
 
 local M = {}
 
@@ -206,14 +207,16 @@ local function system_text(system)
 end
 
 -- Anthropic tools param → OpenAI function tools.
-function M.convert_tools(tools)
+function M.convert_tools(tools, supports_strict)
     local out = {}
     for _, t in ipairs(tools or {}) do
+        local parameters, strict = function_schema.parameters(t, supports_strict)
         out[#out + 1] = {
             type = 'function',
             ['function'] = {
                 name = t.name, description = t.description,
-                parameters = t.input_schema or { type = 'object', properties = {} },
+                parameters = parameters,
+                strict = strict or nil,
             },
         }
     end
@@ -272,7 +275,9 @@ function M.build_request(cfg, params)
     }
     payload[max_tokens_field(cfg, model)] = params.max_tokens or cfg.max_tokens or DEFAULT_MAX_TOKENS
     -- Omit (never send an empty table): json_pack encodes {} as an object.
-    if params.tools and #params.tools > 0 then payload.tools = M.convert_tools(params.tools) end
+    if params.tools and #params.tools > 0 then
+        payload.tools = M.convert_tools(params.tools, function_schema.supports_strict(cfg, model))
+    end
     local tc = convert_tool_choice(params.tool_choice)
     if tc then payload.tool_choice = tc end
 

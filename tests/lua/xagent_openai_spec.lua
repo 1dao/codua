@@ -54,6 +54,42 @@ spec.describe('openai.endpoint', function()
 end)
 
 spec.describe('openai.build_request', function()
+    spec.it('projects opted-in schemas for strict-capable endpoints only', function()
+        local registry = require('xagent.tools.registry')
+        local read = require('xagent.tools.read')
+        registry.register(read)
+        registry.register(require('xagent.tools.todo_write').tool)
+        local tools = registry.to_api_params()
+        registry.unregister('Read')
+        registry.unregister('TodoWrite')
+        tools[3] = { name = 'Unprepared', strict = true, input_schema = { type = 'object' } }
+        local function body(cfg)
+            return xutils.json_unpack(openai.build_request(cfg, { tools = tools }).body)
+        end
+        local built = body({ api_key = 'k' })
+        local call = built.tools[1]['function']
+        spec.equal(call.strict, true)
+        spec.equal(table.concat(call.parameters.required, ','), 'file_path,limit,offset')
+        spec.equal(call.parameters.properties.limit.anyOf[1].minimum, 1)
+        spec.equal(call.parameters.properties.limit.anyOf[2].type, 'null')
+        local item = built.tools[2]['function'].parameters.properties.todos.items
+        spec.equal(table.concat(item.required, ','), 'activeForm,content,status')
+        spec.equal(item.additionalProperties, false)
+        spec.equal(item.properties.activeForm.anyOf[2].type, 'null')
+        spec.nil_value(built.tools[3]['function'].strict)
+        spec.equal(#read.input_schema.required, 1)
+
+        local gateway = { api_key = 'k', base_url = 'https://api.example/v1' }
+        spec.nil_value(body(gateway).tools[1]['function'].strict)
+        gateway.strict_tools = true
+        spec.equal(body(gateway).tools[1]['function'].strict, true)
+        local anthropic = require('xagent.llm.anthropic')
+        local native = xutils.json_unpack(anthropic.build_request({ api_key = 'k' },
+            { tools = tools, messages = {} }).body)
+        spec.nil_value(native.tools[1].strict)
+        spec.equal(#native.tools[1].input_schema.required, 1)
+    end)
+
     spec.it('uses bearer auth, streams with usage, and maps tools', function()
         local req = openai.build_request(
             { api_key = 'sk-test', base_url = 'https://api.example.com/v1', model = 'gpt-4.1' },

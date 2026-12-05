@@ -32,6 +32,7 @@ end
 
 return {
     name = 'Read',
+    strict = true,
     description =
         'Read the contents of a file at the given path. Returns 2000 lines by default ' ..
         'with a ~50KB cap per call; a footer gives the offset to continue from when more ' ..

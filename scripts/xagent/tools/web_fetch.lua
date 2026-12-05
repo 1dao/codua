@@ -9,6 +9,7 @@ local async = dofile('scripts/core/share/xasync.lua')
 local text = dofile('scripts/core/share/xtext.lua')
 local httpc = dofile('scripts/core/share/xhttp_client.lua')
 local html_md = require('xagent.tools.html_md')
+local json_null = require('xutils').json_null
 
 -- The page text is resent on every later turn; 16KB keeps the main content of
 -- most docs pages without carrying a whole site's worth of navigation.
@@ -67,7 +68,7 @@ function M.render(body, opts)
 
     local start = 0
     local auto_start = 0      -- where a plain first read starts (<main> / <h1>)
-    local explicit = opts.offset ~= nil
+    local explicit = opts.offset ~= nil and opts.offset ~= json_null
     if explicit then
         start = math.max(0, math.floor(tonumber(opts.offset) or 0))
     elseif opts.fragment and opts.fragment ~= '' then
@@ -143,6 +144,7 @@ end
 
 M.tool = {
     name = 'WebFetch',
+    strict = true,
     description =
         'Fetch a URL over HTTP(S) and return its content as Markdown (headings, ' ..
         'code blocks, lists, tables kept). Output is capped at 16KB: a `#anchor` ' ..

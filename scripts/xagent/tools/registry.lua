@@ -38,7 +38,7 @@ function M.all()
     return list
 end
 
--- Convert registered tools to the Anthropic `tools` request param.
+-- Build the tool descriptors consumed by the provider codecs.
 function M.to_api_params()
     local params = {}
     for _, name in ipairs(order) do
@@ -47,6 +47,7 @@ function M.to_api_params()
             name = t.name,
             description = t.description,
             input_schema = t.input_schema,
+            strict = t.strict,
         }
     end
     return params
