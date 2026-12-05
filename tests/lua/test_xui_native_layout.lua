@@ -255,6 +255,12 @@ return {
         assert(models:get_value() == 1)
         assert(window:find('main_menu'):get_text() == '⋮')
         assert(window:find('actions'):get_text() == '⋮')
+        local workspace_x, workspace_y, workspace_width, workspace_height = window:find('workspace'):bounds()
+        local new_button = assert(window:find('new_session'))
+        local new_x, new_y, new_width, new_height = new_button:bounds()
+        assert(new_button:get_text() == '+')
+        assert(new_y == workspace_y and new_height == workspace_height)
+        assert(workspace_x + workspace_width < new_x and new_x + new_width < window:find('readiness'):bounds())
         local previous_right = 0
         for _, id in ipairs({'main_menu', 'minimize', 'maximize', 'close'}) do
             local x, y, width, height = window:find(id):bounds()
@@ -597,7 +603,11 @@ return {
             phase = 'history_workspace'
         elseif phase == 'history_workspace' then
             assert(window:find('workspace'):get_text() == 'other-project')
-            send = {type = 'click', action = 'chat.chat_tab'}
+            send = {type = 'click', id = 'show_sidebar', action = 'chat.show_sidebar'}
+            phase = 'new_with_sidebar_collapsed'
+        elseif phase == 'new_with_sidebar_collapsed' then
+            assert(window:find('conversation'):bounds() == 0)
+            send = {type = 'click', id = 'new_session', action = 'chat.chat_tab'}
             phase = 'new_in_history_workspace'
         elseif phase == 'new_in_history_workspace' then
             assert(window:find('workspace'):get_text() == 'other-project', 'New chat lost the active workspace')
