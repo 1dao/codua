@@ -497,11 +497,21 @@ function View:insert_starter(action)
 end
 
 function M.open(xui, items, profiles, session_token, self_test, native_theme, settings)
+    local selection_color = xutils.get_config('XUI_TEXT_SELECTION_COLOR')
+    if selection_color == '' then selection_color = nil end
+    if selection_color then
+        assert((#selection_color == 7 or #selection_color == 9) and selection_color:match('^#%x+$'),
+            'XUI_TEXT_SELECTION_COLOR must be #RRGGBB or #RRGGBBAA')
+    end
     local window, set_native_theme, take_image_paste, image_texture, read_dropped_image
     if native_theme then
         window, set_native_theme, take_image_paste, image_texture, read_dropped_image = xui.open(native_theme)
         assert(window, set_native_theme)
     else window = assert(xui.open(940, 650, 'Codua · Lua UI')) end
+    local function apply_selection_color()
+        if selection_color then assert(window:set_theme({tree = {text_selection = selection_color}})) end
+    end
+    apply_selection_color()
     local ids = native_theme and native_ids or lua_ids
     local view = setmetatable({window = window, profiles = profiles, profile = 1, busy = false,
         session_token = session_token, token = 'new', self_test = self_test, workspace = xutils.cwd(),
@@ -565,6 +575,7 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     if native_theme then
         local function apply_theme(theme)
             if not set_native_theme(theme) then return false end
+            apply_selection_color()
             return view:render_transcript(view.transcript_owner, view.transcript_partial)
         end
         view.native_menu = require('xagent.ui.xui_native_menu').new(view, native_theme, apply_theme, settings)
@@ -715,8 +726,8 @@ local roles = { assistant = 'codua', system = '系统' }
 local palettes = {
     light = {accent = '#126F64', command = '#007A84', output = '#617478', code = '#EEF3F2',
         table_header = '#EFF7F4', table_border = '#D7E0DE', syntax = {238, 243, 242}},
-    dark = {accent = '#7ED4C4', command = '#80DDE5', output = '#AABCC1', code = '#202E36',
-        table_header = '#263A40', table_border = '#46595D', syntax = {32, 46, 54}},
+    dark = {accent = '#DEC3D5', command = '#DAC5D2', output = '#C6B3BF', code = '#382D35',
+        table_header = '#473740', table_border = '#5D4955', syntax = {56, 45, 53}},
 }
 
 local function append_message(rows, key, role, blocks, palette, images)

@@ -5,7 +5,7 @@
 
 typedef struct {
     const char *name;
-    xui_color background, sidebar, heading, field;
+    xui_color background, sidebar, heading, field, image_viewer;
     xui_color title, tab_rule, mode_badge, secondary, send, send_text;
     xui_theme widgets;
 } codua_theme;

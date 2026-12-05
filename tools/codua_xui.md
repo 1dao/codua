@@ -26,6 +26,12 @@ make codua
 
 从 Codua 根目录运行自定义 Lua UI 和离线自测。
 
+使用 `XUI_TEXT_SELECTION_COLOR` 自定义聊天正文的选区底色。支持 `#RRGGBB` 和带透明度的 `#RRGGBBAA`。省略参数或将透明度设为 `00` 时，界面随主题自动选择颜色。
+
+```powershell
+.\bin\codua.exe 'XUI_TEXT_SELECTION_COLOR=#B9D8FF'
+```
+
 Windows 原生布局在顶部一行显示工具栏和窗口按钮。可拖动工作区状态与更多按钮之间的空白处，双击该区域可最大化或还原。
 顶部 `⋮` 可浏览工作区、查看模型与 MCP 配置、查看 API 请求记录和切换当前窗口主题。工作区文件列表由 xwatch 自动刷新。历史会话中的 `⋮` 提供置顶、重命名和删除。
 

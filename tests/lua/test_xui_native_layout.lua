@@ -13,7 +13,9 @@ local image_data = 'iVBORw0KGgoAAAANSUhEUgAAAIAAAABgCAYAAADVenpJAAAAvUlEQVR42u3S
 local png = assert(utils.base64_decode(image_data))
 local paste_queue, transcript_height = {}, nil
 local message_image_id, answer_copy_id, clipboard
+local code_background
 local partial, final = '已显示的片段', '完整回复 **粗体**\n\n```lua\nreturn 1\n```'
+local selection_color = '#69BFA1C0'
 local app, window, turn, send, activity, button, models
 local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
 local sidebar_width
@@ -100,6 +102,7 @@ return {
             if name == 'XUI_FRONTEND' then return 'layout' end
             if name == 'XUI_HISTORY_DIR' then return dir end
             if name == 'XUI_SELF_TEST' then return '' end
+            if name == 'XUI_TEXT_SELECTION_COLOR' then return selection_color end
             return get_config(name, ...)
         end
         local config = require('xagent.config')
@@ -193,6 +196,7 @@ return {
                             message_image_id, answer_copy_id = nil, nil
                             for _, row in ipairs(rows) do
                                 if row.image then message_image_id = row.id end
+                                if row.kind == 'code' then code_background = row.background end
                                 if row.kind == 'copy_action' then
                                     assert(row.label == '')
                                     answer_copy_id = row.id
@@ -263,6 +267,7 @@ return {
         app.__update()
         local status = assert(activity:get_text())
         if phase == 'sidebar_collapsed' then
+            assert(window:get_theme().tree.text_selection == selection_color)
             local x, _, width = window:find('conversation'):bounds()
             assert(x == 0 and width == window:size())
             assert(not window:find('search'):focus())
@@ -489,7 +494,10 @@ return {
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'theme'
         elseif phase == 'theme' then
-            assert(window:get_theme().control.outline == '#42546DFF')
+            local theme = window:get_theme()
+            assert(theme.control.outline == '#685260FF' and theme.tree.selected == '#564151FF')
+            assert(theme.tree.text_selection == selection_color)
+            assert(code_background == '#382D35')
             menu_picks = {{'actions', 4, 2}}
             send = {type = 'click', action = 'chat.actions'}
             phase = 'rename'

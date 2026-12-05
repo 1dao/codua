@@ -134,7 +134,7 @@
         }
       ]
     },
-    {"type": "panel", "id": "image_viewer", "visible": false, "color": "#202124", "left": 0, "right": 0, "top": 38, "bottom": 0,
+    {"type": "panel", "id": "image_viewer", "visible": false, "theme": "image_viewer", "left": 0, "right": 0, "top": 38, "bottom": 0,
       "children": [
         {"type": "image", "id": "image_viewer_picture", "left": 0, "top": 0, "width": 0, "height": 0},
         {"type": "button", "id": "image_viewer_close", "theme": "conversation_icon", "right": 12, "top": 10, "width": 58, "height": 30,

@@ -38,6 +38,7 @@ static bool apply_theme(xui_window *window, const codua_theme *theme, char *erro
         {.name = "composer", .kind = XUI_STYLE_COLOR, .value = {.color = theme->field},
             .has_radius = true, .radius = 17, .frame_width = 1, .frame_color = theme->widgets.control.outline},
         {.name = "field", .kind = XUI_STYLE_COLOR, .value = {.color = theme->field}},
+        {.name = "image_viewer", .kind = XUI_STYLE_COLOR, .value = {.color = theme->image_viewer}},
         {.name = "badge", .kind = XUI_STYLE_COLOR, .value = {.color = theme->mode_badge}},
         {.name = "heading", .kind = XUI_STYLE_COLOR, .value = {.color = theme->heading}},
         {.name = "secondary", .kind = XUI_STYLE_COLOR, .value = {.color = theme->secondary}},
