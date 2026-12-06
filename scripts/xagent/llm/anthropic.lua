@@ -11,6 +11,7 @@
 
 local xutils = require('xutils')
 local common = require('xagent.llm.common')
+local image_files = require('xagent.llm.image_files')
 
 local M = {}
 
@@ -189,6 +190,9 @@ function M.build_request(cfg, params)
     if oauth then
         headers['anthropic-beta'] = OAUTH_BETA
         headers['user-agent'] = 'claude-cli/2.1.2 (external, cli)'
+    elseif params.image_files then
+        -- Keep the existing Messages API version while enabling file sources.
+        headers['anthropic-beta'] = 'files-api-2025-04-14'
     end
 
     local cache = cfg.prompt_cache ~= false
@@ -425,7 +429,7 @@ end
 
 -- stream_message(cfg, params, cb) — see common.stream_message for cb/params.
 function M.stream_message(cfg, params, cb)
-    return common.stream_message(M, cfg, params, cb)
+    return image_files.stream('anthropic', M, cfg, params, cb)
 end
 
 return M

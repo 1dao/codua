@@ -1,6 +1,7 @@
 -- Responses wire codec. Internal history stays in the agent's block format.
 local json = require('xutils')
 local common = require('xagent.llm.common')
+local image_files = require('xagent.llm.image_files')
 local function_schema = require('xagent.llm.function_schema')
 local M = {}
 
@@ -27,6 +28,7 @@ end
 
 local function image_part(b)
     local s = b.source or {}
+    if s.type == 'file' then return { type = 'input_image', file_id = s.file_id } end
     local url = s.type == 'url' and s.url
         or (s.type == 'base64' and ('data:' .. (s.media_type or 'image/png') .. ';base64,' .. (s.data or '')))
     if url then return { type = 'input_image', image_url = url } end
@@ -207,6 +209,6 @@ function M.new_decoder(cb)
 end
 
 function M.stream_message(cfg, params, cb)
-    return common.stream_message(M, cfg, params, cb)
+    return image_files.stream('responses', M, cfg, params, cb)
 end
 return M
