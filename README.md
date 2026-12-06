@@ -45,6 +45,8 @@ XAGENT_AUTH_TOKEN=your-api-token
 
 For a Responses profile using `https://api.openai.com/v1`, set `XAGENT_RESPONSES_STORE=true` to send only new conversation items after the first request. This opts in to OpenAI response storage. Codua keeps the response ID in memory and can replay the current context when the server can no longer resume it.
 
+ChatGPT subscription profiles use WebSocket continuation with the selected model proxy. While the connection is open, tool results and follow-up messages can reuse the response ID and omit earlier images. If recovery needs HTTP streaming, the same chat uses HTTP for 60 seconds before trying WebSocket again.
+
 ## Windows
 
 ### xnet and the raygui GUI

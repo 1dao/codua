@@ -13,10 +13,14 @@
 
 package.path = 'scripts/?.lua;' .. package.path
 local anthropic = require('xagent.llm.anthropic')
+local responses = require('xagent.llm.responses')
 local httpc = dofile('scripts/core/share/xhttp_client.lua')
 local xproxy = dofile('scripts/core/share/xproxy.lua')
 local stream = dofile('scripts/core/share/xhttp_stream.lua')
 local xutils = require('xutils')
+local ws = assert(loadfile('core/scripts/core/share/xwebsocket.lua', 't', setmetatable({
+    dofile = function(path) return dofile('core/' .. path) end,
+}, { __index = _G })))()
 
 local HOST = '127.0.0.1'
 local ORIGIN_PORT, SOCKS_PORT, SOCKS_AUTH_PORT, HTTP_PORT, SILENT_PORT = 18241, 18242, 18243, 18244, 18245
@@ -53,6 +57,43 @@ end
 
 -- ── origin: one request per connection, answered with chunked SSE ──────────
 local holding = {}      -- origin connections serving an open-ended /hold stream
+local ws_state = {}
+
+local function responses_frames(conn, state, data)
+    state.buffer = state.buffer .. data
+    while #state.buffer > 0 do
+        local frame, pos = ws.decode(state.buffer)
+        if not frame then return end
+        state.buffer = state.buffer:sub(pos)
+        assert(frame.masked, 'client must mask WebSocket frames')
+        if frame.opcode == ws.OP_PONG then
+            assert(frame.payload == 'test')
+            seen.ws_pong = true
+        else
+            assert(frame.opcode == ws.OP_TEXT)
+            local request = assert(xutils.json_unpack(frame.payload))
+            assert(request.type == 'response.create' and request.store == false)
+            seen.ws_requests[#seen.ws_requests + 1] = { request = request, connection = state.number }
+            local n = #seen.ws_requests
+            if n == 2 and seen.ws_reject_parent then
+                conn:send_raw(ws.text_frame(xutils.json_pack({ type = 'error', status = 400,
+                    error = { code = 'previous_response_not_found', message = 'previous response expired' } })))
+            else
+                local item
+                if n == 1 then
+                    item = { type = 'function_call', name = 'Read', call_id = 'call_1', arguments = '{}' }
+                else
+                    item = { type = 'message', content = {{ type = 'output_text', text = 'image seen' }} }
+                end
+                local reply = xutils.json_pack({ type = 'response.completed', response = {
+                    id = 'resp_' .. n, output = {item}, usage = { input_tokens = 5, output_tokens = 1 },
+                } })
+                conn:send_raw(ws.encode(ws.OP_TEXT, reply:sub(1, 12), { fin = false })
+                    .. ws.ping_frame('test') .. ws.encode(ws.OP_CONT, reply:sub(13)))
+            end
+        end
+    end
+end
 
 local function origin_handler()
     local bufs = setmetatable({}, { __mode = 'k' })
@@ -62,11 +103,36 @@ local function origin_handler()
         bufs[conn] = ''
     end
     function h.on_packet(conn, data)
+        if ws_state[conn] then responses_frames(conn, ws_state[conn], data); return #data end
         local buf = (bufs[conn] or '') .. data
         if not buf:find('\r\n\r\n', 1, true) then bufs[conn] = buf; return #data end
         bufs[conn] = nil
         seen.origin_line = buf:match('^([^\r]*)')
         seen.origin_proxy_auth = buf:match('\r\n[Pp]roxy%-[Aa]uthorization:%s*([^\r]*)')
+        if seen.origin_line == 'GET /codex/responses HTTP/1.1' then
+            if seen.ws_reject_upgrade then
+                seen.ws_rejected_upgrades = seen.ws_rejected_upgrades + 1
+                conn:send_raw('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n')
+                conn:close('done')
+                return #data
+            end
+            local key = assert(buf:match('\r\nSec%-WebSocket%-Key:%s*([^\r]+)'))
+            assert(buf:find('OpenAI-Beta: responses_websockets=2026-02-06', 1, true))
+            assert(buf:find('ChatGPT-Account-Id: test-account', 1, true))
+            seen.ws_connections = seen.ws_connections + 1
+            ws_state[conn] = { buffer = '', number = seen.ws_connections }
+            conn:send_raw('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+                .. 'Sec-WebSocket-Accept: ' .. ws.accept_key(key) .. '\r\n\r\n')
+            return #data
+        end
+        if seen.origin_line == 'POST /codex/responses HTTP/1.1' then
+            local reply = ev('response.completed', { type = 'response.completed', response = {
+                id = 'resp_http', output = {{ type = 'message', content = {{ type = 'output_text', text = 'HTTP fallback' }} }},
+            } })
+            conn:send_raw('HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ' .. #reply .. '\r\n\r\n' .. reply)
+            conn:close('done')
+            return #data
+        end
         if seen.origin_line:find(' /hold ', 1, true) then
             -- A stream that never ends on its own: only the client can close it.
             holding[conn] = true
@@ -90,6 +156,7 @@ local function origin_handler()
     end
     function h.on_close(conn)
         bufs[conn] = nil
+        ws_state[conn] = nil
         if holding[conn] then
             holding[conn] = nil
             if seen.on_hold_closed then seen.on_hold_closed() end
@@ -356,6 +423,81 @@ local function expect_error_case(name, proxy, want)
     end
 end
 
+local function responses_case(name, proxy, reject_parent)
+    return function(next_case)
+        seen.ws_requests, seen.ws_connections, seen.ws_pong = {}, 0, false
+        seen.ws_reject_parent = reject_parent
+        local build_request = responses.build_request
+        responses.build_request = function(cfg, params)
+            local req = build_request(cfg, params)
+            req.url = ORIGIN .. '/codex/responses'
+            return req
+        end
+        local cfg = { auth_type = 'chatgpt', api_key = 'test-token', account_id = 'test-account',
+            model = 'test', proxy = proxy }
+        local image = { type = 'image', source = { type = 'base64', media_type = 'image/png', data = 'YWJj' } }
+        local history = {{ role = 'user', content = { image } }}
+        local params = { messages = history, continue_response = true, system = 'test instructions' }
+        local callbacks = { on_error = function(err) finish(false, name .. ': ' .. tostring(err)) end }
+        function callbacks.on_done(result)
+            if #history == 1 then
+                assert(result.stop_reason == 'tool_use')
+                history[2] = result.message
+                history[3] = { role = 'user', content = {
+                    { type = 'tool_result', tool_use_id = 'call_1', content = 'tool data' },
+                } }
+                return responses.stream_message(cfg, params, callbacks)
+            end
+            responses.build_request = build_request
+            local first, second, retry = table.unpack(seen.ws_requests)
+            assert(result.message.content[1].text == 'image seen')
+            assert(first.request.input[1].content[1].type == 'input_image')
+            assert(first.request.previous_response_id == nil)
+            assert(second.connection == first.connection and second.request.previous_response_id == 'resp_1')
+            assert(#second.request.input == 1 and second.request.input[1].type == 'function_call_output')
+            assert(second.request.input[1].call_id == 'call_1' and seen.ws_pong)
+            if reject_parent then
+                assert(retry.connection ~= first.connection and retry.request.previous_response_id == nil)
+                assert(#retry.request.input == 3 and retry.request.input[1].content[1].type == 'input_image')
+            else
+                assert(retry == nil and seen.ws_connections == 1)
+            end
+            out('[proxy] ' .. name .. ' ok\n')
+            next_case()
+        end
+        responses.stream_message(cfg, params, callbacks)
+    end
+end
+
+local function responses_fallback_case(next_case)
+    seen.ws_reject_upgrade = true
+    seen.ws_rejected_upgrades = 0
+    local build_request = responses.build_request
+    responses.build_request = function(cfg, params)
+        local req = build_request(cfg, params)
+        req.url = ORIGIN .. '/codex/responses'
+        return req
+    end
+    local cfg = { auth_type = 'chatgpt', api_key = 'test-token', model = 'test' }
+    local history = {{ role = 'user', content = 'hello' }}
+    local params = { messages = history, continue_response = true }
+    local callbacks = { on_error = function(err) finish(false, 'Responses SSE fallback: ' .. tostring(err)) end }
+    function callbacks.on_done(result)
+        assert(result.message.content[1].text == 'HTTP fallback')
+        assert(seen.ws_rejected_upgrades == 1, 'cooldown should skip a second WebSocket upgrade')
+        if #history == 1 then
+            history[2] = result.message
+            history[3] = { role = 'user', content = 'follow-up' }
+            return responses.stream_message(cfg, params, callbacks)
+        end
+        responses.build_request = build_request
+        seen.ws_reject_upgrade = nil
+        out('[proxy] Responses SSE fallback and cooldown on rejected upgrade ok\n')
+        next_case()
+    end
+    responses.stream_message(cfg, params, callbacks)
+end
+
 local CASES = {
     llm_case('stream via socks5', 'socks5://' .. HOST .. ':' .. SOCKS_PORT, function()
         if seen.socks_target ~= HOST .. ':' .. ORIGIN_PORT then return 'target=' .. tostring(seen.socks_target) end
@@ -380,6 +522,10 @@ local CASES = {
     connect_tunnel_case,
     handshake_timeout_case,
     close_after_tunnel_case,
+    responses_case('Responses WebSocket direct'),
+    responses_case('Responses WebSocket via SOCKS5', 'socks5://' .. HOST .. ':' .. SOCKS_PORT),
+    responses_case('Responses WebSocket via HTTP CONNECT; replay on expired ID', 'http://' .. HOST .. ':' .. HTTP_PORT, true),
+    responses_fallback_case,
 }
 
 local function run_case(i)

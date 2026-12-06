@@ -215,6 +215,9 @@ end
 
 function M.stream_message(cfg, params, cb)
     local history = params.messages
+    if cfg.auth_type == 'chatgpt' and params.continue_response and history then
+        return require('xagent.llm.responses_websocket').stream(M, cfg, params, cb)
+    end
     if cfg.responses_store ~= true or not params.continue_response or not history or cfg.auth_type
         or M.endpoint(cfg.base_url) ~= 'https://api.openai.com/v1/responses' then
         return image_files.stream('responses', M, cfg, params, cb)

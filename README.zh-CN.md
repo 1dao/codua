@@ -45,6 +45,8 @@ XAGENT_AUTH_TOKEN=your-api-token
 
 直连 `https://api.openai.com/v1` 的 Responses 配置可设置 `XAGENT_RESPONSES_STORE=true`，让后续请求只发送新增的会话内容。此开关会启用 OpenAI 服务端响应存储。Codua 在内存中保留响应 ID，服务端无法续接时会重新发送当前上下文。
 
+ChatGPT 订阅模型使用 WebSocket 续接，并沿用模型的代理设置。连接保持时，工具结果和后续消息可复用响应 ID，省掉之前的图片。需要回退到 HTTP 流式请求时，同一会话会先使用 HTTP 60 秒，再尝试 WebSocket。
+
 ## Windows
 
 ### xnet 和 raygui GUI
