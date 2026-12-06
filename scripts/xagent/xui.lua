@@ -24,6 +24,20 @@ local function label(value, fallback)
     return cut and cleaned:sub(1, cut - 1) .. '…' or cleaned
 end
 
+local function request_error_status(err, api_key)
+    local heading = '模型请求失败。'
+    if type(err) == 'string' and type(api_key) == 'string' and api_key ~= '' then
+        err = err:gsub(api_key:gsub('(%W)', '%%%1'), '***')
+    end
+    local detail = label(type(err) == 'string' and err or nil)
+    if not detail then return heading end
+    -- HTTP 429 also covers rate limits. Use the provider's explicit quota message.
+    if detail:lower():find('quota has been exhausted', 1, true) then
+        heading = '模型服务额度已用尽。'
+    end
+    return heading .. ' ' .. detail
+end
+
 local function session_token(id)
     return xutils.hex_encode(type(id):sub(1, 1) .. id):lower()
 end
@@ -292,6 +306,8 @@ local function update()
                     turn.partial = ''
                 elseif event.type == 'compact_start' then
                     turn.status = '正在压缩上下文…'
+                elseif event.type == 'error' then
+                    turn.error = event.error
                 end
                 turn.dirty = true
             end, true)
@@ -313,7 +329,8 @@ local function update()
                 end
             end
             status = '已停止。'
-        elseif not ok or not result or result.stop_reason == 'error' then status = '模型请求失败，请检查模型配置。'
+        elseif not ok or not result or result.stop_reason == 'error' then
+            status = request_error_status(turn.error or (not ok and result), cfg.api_key)
         else status = '回复完成。' end
 
         local resolved, data

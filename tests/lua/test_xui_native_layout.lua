@@ -4,6 +4,7 @@ local utils = require('xutils')
 local native_view = require('codua_native_view')
 local sessions = require('xagent.session.session')
 local api_log = require('xagent.llm.api_log')
+local common = require('xagent.llm.common')
 local fs = dofile('scripts/core/share/xfs.lua')
 local dir = 'tmp/xui_native_layout_' .. utils.hex_encode(assert(xnet.random_bytes(8)))
 local prompt = '原生界面\n离线测试 🙂'
@@ -165,6 +166,13 @@ return {
         mcp_config.user_file = function() return mcp_file end
         require('xagent.core.loop').run = function(opts)
             assert(opts.cfg.model == 'offline')
+            if phase == 'quota_error' or phase == 'rate_limit_error' then
+                local body = phase == 'quota_error' and
+                    '{"code":"Throttling.AllocationQuota","message":"Your token-plan 1-month quota has been exhausted. The quota will reset at 12-11 16:00:00 UTC."}'
+                    or '{"error":{"message":"Requests rate limit exceeded for fixture"}}'
+                opts.on_event({type = 'error', error = common.format_http_error(429, body)})
+                return {stop_reason = 'error', usage = {}}
+            end
             local content = opts.messages[#opts.messages].content
             if calls == 0 then
                 assert(content == prompt)
@@ -630,6 +638,16 @@ return {
                 local expected = item.id == history_id and '历史会话内容' or prompt
                 assert(saved.transcript[1].content == expected)
             end
+            assert(window:set_edit_text('editor', prompt))
+            send = {type = 'click', action = 'chat.send'}
+            phase = 'quota_error'
+        elseif phase == 'quota_error' then
+            assert(status == '模型服务额度已用尽。 HTTP 429: Your token-plan 1-month quota has been exhausted. The quota will reset at 12-11 16:00:00 UTC.', status)
+            assert(window:set_edit_text('editor', prompt))
+            send = {type = 'click', action = 'chat.send'}
+            phase = 'rate_limit_error'
+        elseif phase == 'rate_limit_error' then
+            assert(status == '模型请求失败。 HTTP 429: Requests rate limit exceeded for ***', status)
             print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end
