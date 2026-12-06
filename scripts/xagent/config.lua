@@ -87,7 +87,7 @@ function M.parse_prompt_cache(v)
     return nil
 end
 
-local function parse_strict_tools(value)
+local function parse_boolean(value)
     if type(value) == 'boolean' then return value end
     if type(value) == 'string' then
         local flag = trim(value):lower()
@@ -129,7 +129,8 @@ local function build(suffix, shared_token)
         api_format = api_format,
         auth_style = cfg('XAGENT_AUTH_STYLE' .. suffix) or M.infer_auth_style(base_url, api_format),
         max_tokens_param = cfg('XAGENT_MAX_TOKENS_PARAM' .. suffix),
-        strict_tools = parse_strict_tools(cfg('XAGENT_STRICT_TOOLS' .. suffix)),
+        strict_tools = parse_boolean(cfg('XAGENT_STRICT_TOOLS' .. suffix)),
+        responses_store = parse_boolean(cfg('XAGENT_RESPONSES_STORE' .. suffix)),
         name       = cfg('XAGENT_NAME' .. suffix),   -- explicit label (nil → derived below)
         proxy_own  = cfg('XAGENT_PROXY' .. suffix),
         prompt_cache = M.parse_prompt_cache(cfg('XAGENT_PROMPT_CACHE' .. suffix)),
@@ -223,7 +224,8 @@ local function write_store(store)
         clean[#clean + 1] = { id = m.id or new_id(), name = m.name, base_url = m.base_url,
             model = m.model, api_format = m.api_format, auth_style = m.auth_style,
             max_tokens_param = m.max_tokens_param, api_key = m.api_key, proxy = m.proxy,
-            prompt_cache = m.prompt_cache, auth_type = m.auth_type, strict_tools = m.strict_tools }
+            prompt_cache = m.prompt_cache, auth_type = m.auth_type, strict_tools = m.strict_tools,
+            responses_store = m.responses_store }
     end
     local out = { models = clean }
     if next(store.overrides) then out.overrides = store.overrides end
@@ -244,7 +246,8 @@ function M.load_user_models()
             model      = m.model,
             api_format = api_format,
             max_tokens_param = m.max_tokens_param,
-            strict_tools = parse_strict_tools(m.strict_tools),
+            strict_tools = parse_boolean(m.strict_tools),
+            responses_store = parse_boolean(m.responses_store),
             auth_style = m.auth_style or M.infer_auth_style(m.base_url, api_format),
             api_key    = m.api_key,
             auth_type  = m.auth_type,
@@ -276,7 +279,8 @@ function M.add_user_model(m)
         api_key    = nonblank(m.api_key),
         proxy      = nonblank(m.proxy),
         auth_type  = nonblank(m.auth_type),
-        strict_tools = parse_strict_tools(m.strict_tools),
+        strict_tools = parse_boolean(m.strict_tools),
+        responses_store = parse_boolean(m.responses_store),
     }
     return write_store(store)
 end

@@ -115,6 +115,7 @@ function M.run(opts)
                 opts.cfg,
                 {
                     messages = messages,
+                    continue_response = true,
                     system = opts.system,
                     tools = opts.tools,
                     max_tokens = eff_max,

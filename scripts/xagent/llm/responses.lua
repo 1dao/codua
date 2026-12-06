@@ -4,6 +4,7 @@ local common = require('xagent.llm.common')
 local image_files = require('xagent.llm.image_files')
 local function_schema = require('xagent.llm.function_schema')
 local M = {}
+local chains = setmetatable({}, { __mode = 'k' })
 
 function M.endpoint(base)
     base = (base or 'https://api.openai.com/v1'):gsub('/+$', '')
@@ -81,6 +82,10 @@ function M.build_request(cfg, params)
     local body = { model = params.model or cfg.model, input = input,
         instructions = text_of(params.system), stream = true, store = false,
         include = { 'reasoning.encrypted_content' } }
+    if params.store_response and not codex then
+        body.store = true
+        body.previous_response_id = params.previous_response_id
+    end
     if not codex then body.max_output_tokens = params.max_tokens or cfg.max_tokens or 4096 end
     if cfg.reasoning_effort and cfg.reasoning_effort ~= '' then body.reasoning = { effort = cfg.reasoning_effort } end
     if params.tools and #params.tools > 0 then
@@ -209,6 +214,52 @@ function M.new_decoder(cb)
 end
 
 function M.stream_message(cfg, params, cb)
-    return image_files.stream('responses', M, cfg, params, cb)
+    local history = params.messages
+    if cfg.responses_store ~= true or not params.continue_response or not history or cfg.auth_type
+        or M.endpoint(cfg.base_url) ~= 'https://api.openai.com/v1/responses' then
+        return image_files.stream('responses', M, cfg, params, cb)
+    end
+
+    local model = params.model or cfg.model
+    local account = json.sha256(cfg.api_key or '')
+    local snapshot = table.move(history, 1, #history, 1, {})
+    local previous = chains[history]
+    if previous and previous.model == model and previous.account == account and #snapshot > #previous.prefix then
+        -- Compaction replaces changed messages even when it reuses the history array.
+        for i, message in ipairs(previous.prefix) do
+            if snapshot[i] ~= message then previous = nil; break end
+        end
+    else
+        previous = nil
+    end
+
+    local function send(parent)
+        local request = {}; for k, v in pairs(params) do request[k] = v end
+        request.store_response = true
+        request.previous_response_id = parent and parent.id
+        request.messages = parent and table.move(snapshot, #parent.prefix + 1, #snapshot, 1, {}) or snapshot
+        local callbacks = setmetatable({
+            on_done = function(result)
+                if result.stop_reason ~= 'max_tokens' and type(result.id) == 'string' and result.id ~= '' then
+                    local prefix = table.move(snapshot, 1, #snapshot, 1, {})
+                    prefix[#prefix + 1] = result.message
+                    chains[history] = { prefix = prefix, id = result.id, model = model, account = account }
+                end
+                if cb and cb.on_done then cb.on_done(result) end
+            end,
+            on_error = function(message)
+                local lower = message:lower()
+                if parent and (lower:match('^http 400:') or lower:match('^http 404:'))
+                    and (lower:find('previous_response', 1, true) or lower:find(parent.id:lower(), 1, true)) then
+                    if chains[history] == parent then chains[history] = nil end
+                    return send(nil)
+                end
+                if cb and cb.on_error then cb.on_error(message) end
+            end,
+        }, { __index = cb })
+        return image_files.stream('responses', M, cfg, request, callbacks)
+    end
+
+    return send(previous)
 end
 return M

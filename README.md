@@ -43,6 +43,8 @@ XAGENT_AUTH_TOKEN=your-api-token
 
 `XAGENT_API_FORMAT` also accepts `anthropic` (Messages) and `responses` (Responses). Keep real tokens local and verify that Git ignores `xagent.local.cfg` before committing.
 
+For a Responses profile using `https://api.openai.com/v1`, set `XAGENT_RESPONSES_STORE=true` to send only new conversation items after the first request. This opts in to OpenAI response storage. Codua keeps the response ID in memory and can replay the current context when the server can no longer resume it.
+
 ## Windows
 
 ### xnet and the raygui GUI

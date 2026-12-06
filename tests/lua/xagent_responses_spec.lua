@@ -42,6 +42,62 @@ spec.describe('Responses codec', function()
         spec.equal(r.url,'https://api.example/v1/responses')
         spec.equal(json.json_unpack(r.body).max_output_tokens,50)
     end)
+    spec.it('resumes stored responses with new items and replays context after an expired ID or compaction', function()
+        local requests = {}
+        local env = setmetatable({ require = function(name)
+            if name ~= 'xagent.llm.image_files' then return require(name) end
+            return { stream = function(_, adapter, cfg, params, cb)
+                local body = json.json_unpack(adapter.build_request(cfg, params).body)
+                requests[#requests + 1] = { body = body, cb = cb }
+            end }
+        end }, { __index = _G })
+        local adapter = assert(loadfile('scripts/xagent/llm/responses.lua', 't', env))()
+        local cfg = { api_key = 'test', model = 'test', responses_store = true }
+        local history = {{ role = 'user', content = {{ type = 'image', source = {
+            type = 'base64', media_type = 'image/png', data = 'YWJj',
+        } }} }}
+        local params = { messages = history, continue_response = true, system = 'instructions' }
+        local function send() adapter.stream_message(cfg, params, {}) end
+        local function accept(req, id, content, reason)
+            local message = { role = 'assistant', content = content }
+            req.cb.on_done({ id = id, message = message, stop_reason = reason })
+            history[#history + 1] = message
+        end
+
+        send()
+        spec.equal(requests[1].body.store, true)
+        spec.equal(requests[1].body.input[1].content[1].type, 'input_image')
+        spec.nil_value(requests[1].body.previous_response_id)
+        accept(requests[1], 'resp_1', {{ type = 'tool_use', id = 'call_1', name = 'Read', input = {} }}, 'tool_use')
+        history[3] = { role = 'user', content = {{ type = 'tool_result', tool_use_id = 'call_1', content = 'result' }} }
+        send()
+        spec.equal(requests[2].body.previous_response_id, 'resp_1')
+        spec.equal(requests[2].body.instructions, 'instructions')
+        spec.equal(#requests[2].body.input, 1)
+        spec.equal(requests[2].body.input[1].type, 'function_call_output')
+        spec.equal(requests[2].body.input[1].call_id, 'call_1')
+        requests[2].cb.on_error('HTTP 400: previous_response_not_found')
+        spec.nil_value(requests[3].body.previous_response_id)
+        spec.equal(#requests[3].body.input, 3)
+        accept(requests[3], 'resp_2', {{ type = 'text', text = 'answer' }}, 'end_turn')
+
+        history[5] = { role = 'user', content = 'follow-up' }
+        send()
+        spec.equal(requests[4].body.previous_response_id, 'resp_2')
+        spec.equal(#requests[4].body.input, 1)
+        history[1] = { role = 'user', content = '[image]' }
+        send()
+        spec.nil_value(requests[5].body.previous_response_id)
+        spec.equal(requests[5].body.input[1].content[1].text, '[image]')
+
+        params.continue_response = nil
+        send()
+        spec.equal(requests[6].body.store, false)
+        params.continue_response = true
+        cfg.responses_store = nil
+        send()
+        spec.equal(requests[7].body.store, false)
+    end)
     spec.it('preserves reasoning and pairs tool outputs by call_id', function()
         local reasoning={type='reasoning',id='rs_1',encrypted_content='opaque',summary={}}
         local out=codec.convert_messages({

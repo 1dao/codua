@@ -43,6 +43,8 @@ XAGENT_AUTH_TOKEN=your-api-token
 
 `XAGENT_API_FORMAT` 也支持 `anthropic`（Messages）和 `responses`（Responses）。请将真实令牌保存在本地，提交前确认 `xagent.local.cfg` 已被 Git 忽略。
 
+直连 `https://api.openai.com/v1` 的 Responses 配置可设置 `XAGENT_RESPONSES_STORE=true`，让后续请求只发送新增的会话内容。此开关会启用 OpenAI 服务端响应存储。Codua 在内存中保留响应 ID，服务端无法续接时会重新发送当前上下文。
+
 ## Windows
 
 ### xnet 和 raygui GUI
