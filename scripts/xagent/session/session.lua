@@ -19,16 +19,23 @@ local CONTINUE_PREFIX = 'This session is being continued'
 
 -- Tool results also have role=user; only actual user text or attachments start
 -- a durable conversation. Keep both archives and legacy/compacted contexts.
-local function user_input(messages)
-    for _, message in ipairs(messages or {}) do
-        if message.role == 'user' then
-            if type(message.content) == 'string' and message.content:match('%S') then return true end
-            if type(message.content) == 'table' then
-                for _, block in ipairs(message.content) do
-                    if block.type == 'image' or (block.type == 'text' and type(block.text) == 'string' and block.text:match('%S')) then return true end
-                end
+local function is_user_input(message)
+    if message.role ~= 'user' then return false end
+    local content = message.content
+    if type(content) == 'string' then return content:find('%S') ~= nil end
+    if type(content) == 'table' then
+        for _, block in ipairs(content) do
+            if block.type == 'image' or (block.type == 'text' and type(block.text) == 'string' and block.text:match('%S')) then
+                return true
             end
         end
+    end
+    return false
+end
+
+local function user_input(messages)
+    for _, message in ipairs(messages or {}) do
+        if is_user_input(message) then return true end
     end
     return false
 end
@@ -69,6 +76,7 @@ end
 math.randomseed(os.time())
 
 local M = {}
+M.is_user_input = is_user_input
 local Session = {}
 Session.__index = Session
 M.Session = Session
@@ -158,7 +166,7 @@ end
 function Session:turn_count()
     local count = 0
     for _, message in ipairs(self.transcript) do
-        if user_input({ message }) then count = count + 1 end
+        if is_user_input(message) then count = count + 1 end
     end
     return count
 end
@@ -168,7 +176,7 @@ local function turn_bounds(self, turn)
     assert(type(turn) == 'number' and turn >= 1 and turn % 1 == 0, 'Invalid turn')
     local count, first, last = 0, nil, #self.transcript
     for i, message in ipairs(self.transcript) do
-        if user_input({ message }) then
+        if is_user_input(message) then
             count = count + 1
             if count == turn then first = i end
             if count == turn + 1 then last = i - 1; break end

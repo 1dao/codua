@@ -13,9 +13,11 @@ local image_data = 'iVBORw0KGgoAAAANSUhEUgAAAIAAAABgCAYAAADVenpJAAAAvUlEQVR42u3S
     'JAAAgAASAABIAAEAACQAAIAAEgAASAABAAAkAACAABIAAEgAAQAAJAAAgAASAABIAAEAACQAAIAABMAMAIAASAABAAAkAACABl9MLVNoIDUr53AAAAAElFTkSuQmCC'
 local png = assert(utils.base64_decode(image_data))
 local paste_queue, transcript_height = {}, nil
-local message_image_id, answer_copy_id, clipboard
+local message_image_id, answer_copy_ids, clipboard
 local code_background
 local partial, final = '已显示的片段', '完整回复 **粗体**\n\n```lua\nreturn 1\n```'
+local history_first = '上一轮回答'
+local history_progress = '先检查 **历史记录**。'
 local selection_color = '#69BFA1C0'
 local app, window, turn, send, activity, button, models
 local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
@@ -244,13 +246,13 @@ return {
                     if id ~= 'transcript' then return widget end
                     return setmetatable({
                         set_rich_nodes = function(_, rows, mode)
-                            message_image_id, answer_copy_id = nil, nil
+                            message_image_id, answer_copy_ids = nil, {}
                             for _, row in ipairs(rows) do
                                 if row.image then message_image_id = row.id end
                                 if row.kind == 'code' then code_background = row.background end
                                 if row.kind == 'copy_action' then
                                     assert(row.label == '')
-                                    answer_copy_id = row.id
+                                    answer_copy_ids[#answer_copy_ids + 1] = row.id
                                 end
                             end
                             return widget:set_rich_nodes(rows, mode)
@@ -436,11 +438,11 @@ return {
             local start = assert(raw:find(image_data, 1, true))
             assert(not raw:find(image_data, start + #image_data, true))
             assert(window:find('history'):get_selection())
-            send = {type = 'select', action = 'chat.open_message_image', node_id = assert(answer_copy_id)}
+            send = {type = 'select', action = 'chat.open_message_image', node_id = assert(answer_copy_ids[#answer_copy_ids])}
             phase = 'answer_copied'
         elseif phase == 'answer_copied' then
-            assert(clipboard == final)
-            assert(activity:get_text() == '已复制完整回答。')
+            assert(clipboard == '[图片]\n\n' .. final)
+            assert(activity:get_text() == '已复制本轮对话。')
             send = {type = 'select', action = 'chat.open_message_image', node_id = assert(message_image_id)}
             phase = 'message_image_viewer'
         elseif phase == 'message_image_viewer' then
@@ -749,6 +751,19 @@ return {
             fs.mkdirp(history_workspace)
             local original = sessions.new({id = history_id, cwd = utils.cwd() .. '/' .. history_workspace})
             original:add_user('历史会话内容')
+            original.transcript[#original.transcript + 1] = {role = 'assistant', content = history_first}
+            original:add_user({
+                {type = 'text', text = '继续检查'},
+                {type = 'text', text = '<system-reminder>隐藏提示</system-reminder>'},
+            })
+            original.transcript[#original.transcript + 1] = {role = 'assistant', content = {
+                {type = 'text', text = history_progress},
+                {type = 'tool_use', id = 'call_1', name = 'read', input = {path = 'fixture.txt'}},
+            }}
+            original.transcript[#original.transcript + 1] = {role = 'user', content = {
+                {type = 'tool_result', tool_use_id = 'call_1', content = '工具输出'},
+            }}
+            original.transcript[#original.transcript + 1] = {role = 'assistant', content = final}
             assert(original:save(dir))
             -- Reload history from disk as on startup, without reusing the last folder selection.
             app.__uninit()
@@ -761,6 +776,18 @@ return {
             phase = 'history_workspace'
         elseif phase == 'history_workspace' then
             assert(window:find('workspace'):get_text() == 'other-project')
+            send = {type = 'select', action = 'chat.open_message_image', node_id = assert(answer_copy_ids[#answer_copy_ids])}
+            phase = 'history_answer_copied'
+        elseif phase == 'history_answer_copied' then
+            local expected = table.concat({
+                '继续检查', history_progress, '> read {"path":"fixture.txt"}', '工具输出', final,
+            }, '\n\n')
+            assert(clipboard == expected, 'Copy omitted visible content in the turn')
+            assert(#answer_copy_ids == 2)
+            send = {type = 'select', action = 'chat.open_message_image', node_id = answer_copy_ids[1]}
+            phase = 'history_first_answer_copied'
+        elseif phase == 'history_first_answer_copied' then
+            assert(clipboard == '历史会话内容\n\n' .. history_first)
             send = {type = 'click', id = 'show_sidebar', action = 'chat.show_sidebar'}
             phase = 'new_with_sidebar_collapsed'
         elseif phase == 'new_with_sidebar_collapsed' then
@@ -795,7 +822,7 @@ return {
             print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end
-        assert(xtimer.now_ms() - started < 10000, 'Native layout chat timed out')
+        assert(xtimer.now_ms() - started < 10000, 'Native layout chat timed out in ' .. phase)
     end,
     __uninit = function()
         if app then app.__uninit() end

@@ -1,6 +1,7 @@
 local xutils = require('xutils')
 local text = dofile('scripts/core/share/xtext.lua')
 local pathutil = dofile('scripts/core/share/xpath.lua')
+local is_user_input = require('xagent.session.session').is_user_input
 local rich_text = require('xagent.ui.xui_rich_text')
 local source = require('xagent.ui.source_highlighter')
 
@@ -447,13 +448,13 @@ function View:show_transcript_menu(point)
     if err and not self:should_close() then assert(self.window:set_text('status', '无法复制选中文字。')) end
 end
 
-function View:copy_answer(event)
+function View:copy_turn(event)
     if self.history_prompt or self.zoomed_image or event.type ~= 'select' or
         event.action ~= 'chat.open_message_image' then return false end
-    local answer = self.transcript_answers and self.transcript_answers[event.node_id]
-    if not answer then return false end
-    local copied = self.window:set_clipboard(answer)
-    assert(self.window:set_text(self.ids.status, copied and '已复制完整回答。' or '无法复制完整回答。'))
+    local parts = self.transcript_turns and self.transcript_turns[event.node_id]
+    if not parts then return false end
+    local copied = self.window:set_clipboard(table.concat(parts, '\n\n'))
+    assert(self.window:set_text(self.ids.status, copied and '已复制本轮对话。' or '无法复制本轮对话。'))
     return true
 end
 
@@ -632,7 +633,7 @@ function View:step()
                 if event.type == 'file_drag_enter' then self:set_file_drag(true)
                 else self:drop_file(event.path) end
             end
-        elseif self:copy_answer(event) or self:handle_image_viewer(event) then
+        elseif self:copy_turn(event) or self:handle_image_viewer(event) then
         elseif self.native_layout and event.type == 'click' and event.action == 'chat.show_sidebar' then
             local collapsed = not self.history_collapsed
             assert(self.window:set_splitter_collapsed('divider', collapsed))
@@ -771,12 +772,10 @@ end
 
 local function message_sections(role, content, image_texture)
     local sections, parts = {}, {}
-    local answer = role == 'assistant' and {} or nil
     local function flush()
         if #parts == 0 then return end
         local cleaned = rich_text.clean(table.concat(parts, '\n'), role == 'assistant')
-        if answer and cleaned:find('%S') then answer[#answer + 1] = cleaned end
-        sections[#sections + 1] = {role = role,
+        sections[#sections + 1] = {role = role, copy_text = cleaned,
             rows = role == 'assistant' and rich_text.blocks(cleaned) or {{label = cleaned}}}
         parts = {}
     end
@@ -788,12 +787,13 @@ local function message_sections(role, content, image_texture)
                 if block.type == 'tool_use' then
                     flush()
                     local ok, input = pcall(xutils.json_pack, block.input or {})
-                    local label = '> ' .. tostring(block.name or '工具') .. ' ' .. (ok and input or '{}')
-                    sections[#sections + 1] = {role = 'tool', rows = {{label = rich_text.clean(label)}}}
+                    local label = rich_text.clean('> ' .. tostring(block.name or '工具') .. ' ' .. (ok and input or '{}'))
+                    sections[#sections + 1] = {role = 'tool', copy_text = label, rows = {{label = label}}}
                 elseif block.type == 'tool_result' then
                     flush()
                     local value = type(block.content) == 'string' and block.content or '[结果]'
-                    sections[#sections + 1] = {role = 'tool_result', rows = rich_text.tool_blocks(value)}
+                    sections[#sections + 1] = {role = 'tool_result', copy_text = rich_text.clean(value, true),
+                        rows = rich_text.tool_blocks(value)}
                 elseif block.type == 'image' then
                     local source = block.source
                     local data = image_texture and type(source) == 'table' and source.type == 'base64' and source.data
@@ -802,7 +802,7 @@ local function message_sections(role, content, image_texture)
                     if png then texture, width, height = image_texture(png) end
                     if texture then
                         flush()
-                        sections[#sections + 1] = {role = role, rows = {{label = '[图片]',
+                        sections[#sections + 1] = {role = role, copy_text = '[图片]', rows = {{label = '[图片]',
                             image = {texture = texture, width = width, height = height}}}}
                     else
                         parts[#parts + 1] = '[图片]'
@@ -818,7 +818,7 @@ local function message_sections(role, content, image_texture)
         end
     end
     flush()
-    return sections, answer and #answer > 0 and table.concat(answer, '\n') or nil
+    return sections
 end
 
 function View:render_transcript(current, partial)
@@ -835,8 +835,8 @@ function View:render_transcript(current, partial)
         local content = message.content
         local cached = self.transcript_blocks[message]
         if not cached or cached.content ~= content or cached.role ~= role then
-            local sections, answer = message_sections(role, content, self.image_texture)
-            cached = {content = content, role = role, sections = sections, answer = answer}
+            cached = {content = content, role = role, user_input = is_user_input(message),
+                sections = message_sections(role, content, self.image_texture)}
             self.transcript_blocks[message] = cached
         end
         frame[index] = cached
@@ -845,21 +845,28 @@ function View:render_transcript(current, partial)
     if not changed then return true end
 
     local generation = switching and self.transcript_generation + 1 or self.transcript_generation
-    local prefix, rows, images, answers = generation .. ':', {}, {}, {}
+    local prefix, rows, images, turns = generation .. ':', {}, {}, {}
+    local turn_parts = {}
+    local function append_copy(index)
+        if #turn_parts == 0 then return end
+        local id = prefix .. index .. ':copy'
+        rows[#rows + 1] = {id = id, label = '', kind = 'copy_action'}
+        turns[id] = turn_parts
+        turn_parts = {}
+    end
     for index, message in ipairs(frame) do
+        if message.user_input then append_copy(index - 1) end
         for section_index, section in ipairs(message.sections) do
             append_message(rows, prefix .. index .. ':' .. section_index, section.role, section.rows, palette, images)
-        end
-        if message.answer then
-            local id = prefix .. index .. ':copy'
-            rows[#rows] = {id = id, label = '', kind = 'copy_action'}
-            answers[id] = message.answer
+            if section.copy_text:find('%S') then turn_parts[#turn_parts + 1] = section.copy_text end
         end
     end
     if partial and partial ~= '' then
-        append_message(rows, prefix .. (#messages + 1) .. ':1', 'assistant',
-            rich_text.blocks(rich_text.clean(partial, true)), palette, images)
+        local cleaned = rich_text.clean(partial, true)
+        append_message(rows, prefix .. (#messages + 1) .. ':1', 'assistant', rich_text.blocks(cleaned), palette, images)
+        if cleaned:find('%S') then turn_parts[#turn_parts + 1] = cleaned end
     end
+    append_copy(#messages)
     local follow = self.zoomed_image and self.zoomed_image.follow
     local ok, err = self.transcript:set_rich_nodes(rows, (switching or follow) and 'end' or 'follow')
     if ok then
@@ -867,7 +874,7 @@ function View:render_transcript(current, partial)
         self.transcript_frame, self.transcript_partial = frame, partial
         self.transcript_palette = palette
         self.transcript_images = images
-        self.transcript_answers = answers
+        self.transcript_turns = turns
     end
     return ok, err
 end
