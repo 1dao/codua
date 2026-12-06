@@ -247,11 +247,18 @@ return {
                     return setmetatable({
                         set_rich_nodes = function(_, rows, mode)
                             message_image_id, answer_copy_ids = nil, {}
-                            for _, row in ipairs(rows) do
+                            local previous_action = 0
+                            for index, row in ipairs(rows) do
                                 if row.image then message_image_id = row.id end
                                 if row.kind == 'code' then code_background = row.background end
                                 if row.kind == 'copy_action' then
                                     assert(row.label == '')
+                                    local group = assert(row.action_group, 'Missing transcript action group')
+                                    assert(group > previous_action and group < index, 'Invalid transcript action group')
+                                    for member = group, index do
+                                        assert(rows[member].action_group == group, 'Incorrect transcript action group')
+                                    end
+                                    previous_action = index
                                     answer_copy_ids[#answer_copy_ids + 1] = row.id
                                 end
                             end

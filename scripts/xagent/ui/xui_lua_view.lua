@@ -847,12 +847,16 @@ function View:render_transcript(current, partial)
     local generation = switching and self.transcript_generation + 1 or self.transcript_generation
     local prefix, rows, images, turns = generation .. ':', {}, {}, {}
     local turn_parts = {}
+    local turn_start = 1
     local function append_copy(index)
-        if #turn_parts == 0 then return end
-        local id = prefix .. index .. ':copy'
-        rows[#rows + 1] = {id = id, label = '', kind = 'copy_action'}
-        turns[id] = turn_parts
+        if #turn_parts > 0 then
+            local id = prefix .. index .. ':copy'
+            rows[#rows + 1] = {id = id, label = '', kind = 'copy_action'}
+            for row = turn_start, #rows do rows[row].action_group = turn_start end
+            turns[id] = turn_parts
+        end
         turn_parts = {}
+        turn_start = #rows + 1
     end
     for index, message in ipairs(frame) do
         if message.user_input then append_copy(index - 1) end
