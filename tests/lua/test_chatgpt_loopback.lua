@@ -44,8 +44,8 @@ return {
     __tick_ms=20,
     __init=function()
         assert(xnet.init())
-        auth.finish=function(q) assert(q.code=='fake-code');return {} end
-        local url=login.start({on_done=function(ok,err)
+        auth.finish=function(q, _, _, make_default) assert(q.code=='fake-code' and make_default);return {} end
+        local url=login.start({make_default=true,on_done=function(ok,err)
             if not ok then finish(false,tostring(err));return end
             stream_test()
         end})

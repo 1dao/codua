@@ -41,6 +41,9 @@ local function models(fields, state)
         if (profile.key or tostring(i)) == key then selected = profile; break end
     end
     if not selected and action ~= 'model-add' then return {'error', '模型已变更，请刷新后重试。'} end
+    if action == 'model-login-proxy' then
+        return {'ok', selected.proxy_own or ''}
+    end
     if action == 'model-read' or action == 'model-form' then
         local remove = selected.source == 'json' and 'delete' or selected.overridden and 'restore' or ''
         if action == 'model-form' then
@@ -77,9 +80,12 @@ local function models(fields, state)
             edits.base_url = account.endpoint
             edits.api_format = auth_type == 'chatgpt' and 'responses' or 'anthropic'
             edits.api_key = nil
-            if auth_type == 'claude' and (not selected or selected.auth_type ~= auth_type) then
-                edits.auth_type = 'claude'
-            end
+        end
+        local old_auth = selected and selected.auth_type == 'claude' and 'claude' or ''
+        if auth_type == 'claude' and old_auth ~= 'claude' then
+            edits.auth_type = 'claude'
+        elseif (auth_type == 'token' or auth_type == 'chatgpt') and old_auth == 'claude' then
+            edits.auth_type = ''
         end
         if not edits.base_url or not edits.base_url:match('^https?://[^/%s?#]+') or
             edits.base_url:find('%s') or not edits.model or not edits.model:find('%S') then
@@ -141,7 +147,9 @@ end
 
 function M.handle(state, body)
     if #body > limit then return encode({'error', 'xui 设置请求过大。'}) end
-    return encode(M.request(state, decode(body)))
+    local fields = decode(body)
+    if fields[1] == 'model-login-proxy' then return encode({'error', '无法处理 xui 设置请求。'}) end
+    return encode(M.request(state, fields))
 end
 
 return M

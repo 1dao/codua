@@ -1,10 +1,6 @@
 local directory_browser = require('xagent.ui.workspace_directory')
 local xutils = require('xutils')
 local xwatch = require('xwatch')
-local config = require('xagent.config')
-local login = require('xagent.auth.login')
-local open_url = require('xagent.ui.open_url')
-local proxy = dofile('scripts/core/share/xproxy.lua')
 local text = dofile('scripts/core/share/xtext.lua')
 local path = dofile('scripts/core/share/xpath.lua')
 
@@ -15,14 +11,6 @@ Menu.__index = Menu
 local pages = {'工作区文件', '模型设置', '工具与 MCP', 'API 请求记录', '外观设置'}
 local catalogs = {'models', 'tools', 'logs'}
 local themes = {{'dark', '深色'}, {'light', '浅色'}, {'classic', '经典浅色'}}
-local accounts = {
-    chatgpt = require('xagent.auth.chatgpt'),
-    claude = require('xagent.auth.claude'),
-}
-
-local function trim(value)
-    return value:match('^%s*(.-)%s*$')
-end
 
 local function clean(value)
     return text.valid_utf8(tostring(value or '')):gsub('%z', '�')
@@ -30,10 +18,12 @@ end
 
 function M.new(view, theme, apply_theme, settings)
     local window = view.window
-    return setmetatable({view = view, window = window, theme = theme, apply_theme = apply_theme,
+    local menu = setmetatable({view = view, window = window, theme = theme, apply_theme = apply_theme,
         request = settings, forms = require('xagent.ui.xui_settings_forms'),
         panel = assert(window:find('inspector')), tree = assert(window:find('inspector_tree')),
         detail_edit = assert(window:find('inspector_detail')), inset = 0}, Menu)
+    menu.model_editor = require('xagent.ui.xui_model_editor').new(menu)
+    return menu
 end
 
 function Menu:reflow()
@@ -162,7 +152,7 @@ function Menu:show(page, refresh, catalog)
         if page == 4 then self.log_snapshot = table.concat(result, '\0') end
         if result[1] ~= 'ok' then description = result[2]
         elseif page == 2 then
-            description = self.account_message or (#result == 2 and '暂无模型' or '')
+            description = #result == 2 and '暂无模型' or ''
             for i = 3, #result, 2 do add(result[i], {model_key = result[i + 1]}) end
         elseif page == 3 then
             local has_server, builtin = false, false
@@ -191,7 +181,6 @@ function Menu:show(page, refresh, catalog)
     self:set_description(description)
     self:layout_add()
     assert(window:find('inspector_add'):set_visible(page == 2 or page == 3))
-    assert(window:find('inspector_accounts'):set_visible(page == 2))
     assert(window:find('inspector_action'):set_visible(false))
     assert(window:find('inspector_refresh'):set_visible(page == 3 or page == 4))
     if refresh then assert(self.tree:refresh_nodes(rows))
@@ -208,141 +197,6 @@ function Menu:refresh_mcp()
     local result = self.request({'mcp-reload', '', '', '', '', '', '', tostring(self.view.profile)})
     if result[1] == 'ok' then self:show(3, true)
     else self:set_description(result[2]) end
-end
-
-function Menu:account_status(message)
-    self.account_message = message
-    if self.page == 2 then self:set_description(message) end
-end
-
-function Menu:login_account(account)
-    local status = function(message) self:account_status(message) end
-    if login.running() then status('请先完成或取消当前登录。'); return end
-    local resolved_proxy
-    local outcome, err = self.forms.login_proxy(self.window, account, function(fields)
-        resolved_proxy = config.resolve_proxy(fields[1], xutils.get_config('XAGENT_PROXY'))
-        if resolved_proxy and not proxy.parse(resolved_proxy) then return '代理地址格式错误。' end
-    end)
-    if err then status(err) end
-    if outcome ~= 'saved' then return end
-
-    local ok, url = pcall(login.start, {
-        auth = account,
-        proxy = resolved_proxy,
-        on_done = function(success)
-            status(success and (account.label .. ' 已登录') or (account.label .. ' 登录失败或超时，请重试。'))
-        end,
-    })
-    if not ok then
-        status(account.manual and '无法启动 Claude 登录。'
-            or '无法启动 ChatGPT 登录，请检查本地回调端口。')
-        return
-    end
-    if not open_url.open(url) then login.cancel(); status('无法打开浏览器。'); return end
-    status('请在浏览器完成 ' .. account.label .. ' 登录。')
-    if not account.manual then return end
-
-    local code
-    outcome, err = self.forms.login_code(self.window, account, function(fields)
-        code = trim(fields[1])
-        if not code:match('^[^#%s]+#[^%s]+$') then return '请粘贴完整授权码（code#state）。' end
-    end)
-    login.tick()
-    if not login.running(account) then return end
-    if outcome ~= 'saved' then
-        login.cancel()
-        status(err or '已取消 Claude 登录。')
-        return
-    end
-    status('正在验证 Claude 授权码…')
-    if not pcall(login.finish, code) then
-        login.cancel()
-        status('无法提交 Claude 授权码，请重新登录。')
-    end
-end
-
-function Menu:open_accounts()
-    local window = self.window
-    local items, actions = {}, {}
-    local function add(label, action)
-        items[#items + 1], actions[#actions + 1] = label, action
-    end
-    for _, id in ipairs({'chatgpt', 'claude'}) do
-        local account = accounts[id]
-        if login.running(account) then
-            add('取消 ' .. account.label .. ' 登录', function()
-                login.cancel()
-                self:account_status('已取消 ' .. account.label .. ' 登录。')
-            end)
-        else
-            local ok, credential = pcall(account.account)
-            local logged_in = ok and credential ~= nil
-            add((logged_in and '重新登录 ' or '登录 ') .. account.label, function()
-                self:login_account(account)
-            end)
-            if logged_in or not ok then
-                add('退出 ' .. account.label, function()
-                    if self.view.busy or self.view.request then
-                        self:account_status('请在本轮回复结束后退出账号。')
-                        return
-                    end
-                    local outcome, err = self.forms.confirm_logout(window, account)
-                    if err then self:account_status(err) end
-                    if outcome ~= 'saved' then return end
-                    local success = pcall(account.logout)
-                    self:account_status(account.label .. (success and ' 已退出。' or ' 退出失败。'))
-                end)
-            end
-        end
-    end
-    local action = actions[window:popup_menu_at(items, 'inspector_accounts', 'right')]
-    if action then action() end
-end
-
-function Menu:open_model(key, auth_type)
-    local function status(message)
-        self:set_description(message)
-    end
-    if self.view.busy or self.view.request then
-        status('请在本轮回复结束后修改模型设置。')
-        return
-    end
-    local values, operation, has_token = {'', 'https://', '', '', '', ''}, 'add', false
-    if key then
-        local reply = self.request({'model-form', key})
-        if reply[1] ~= 'ok' then status(reply[2]); return end
-        values = {table.unpack(reply, 2, 7)}
-        operation, has_token = reply[8], reply[9] == '1'
-        auth_type = reply[10]
-    end
-    local account = accounts[auth_type]
-    if account and not key then
-        local ok, credential = pcall(account.account)
-        if not ok or not credential then
-            self:login_account(account)
-            return
-        end
-    end
-    local active_key = self:active_model_key()
-    local result
-    local outcome, error_message = self.forms.edit_model(self.window, values, operation, has_token, account, function(fields)
-        for i, value in ipairs(fields) do fields[i] = trim(value) end
-        if account then fields = {fields[1], '', fields[2], '', '', fields[3]} end
-        result = self.request({key and 'model-save' or 'model-add', key or '',
-            fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], active_key, 'form', auth_type or ''})
-        if result[1] ~= 'ok' then return result[2] end
-    end)
-    if outcome == 'delete' or outcome == 'restore' then
-        result = self.request({'model-' .. outcome, key, '', '', '', '', '', '', active_key})
-    elseif outcome ~= 'saved' then
-        assert(self.tree:set_selection(nil))
-        if error_message then status(error_message) end
-        return
-    end
-    if result[1] ~= 'ok' then status(result[2]); return end
-    self.view:update_models(result)
-    if not login.running() then self.account_message = nil end
-    self:show(2)
 end
 
 function Menu:open_mcp(key)
@@ -386,7 +240,7 @@ function Menu:select(id)
     local entry = self.entries[id]
     if not entry then return end
     if self.page == 2 then
-        self:open_model(entry.model_key)
+        self.model_editor:open(entry.model_key)
         return
     end
     if entry.mcp_key then self:open_mcp(entry.mcp_key); return end
@@ -467,10 +321,7 @@ function Menu:handle(event)
     elseif action == 'chat.inspector_action' and self.detail then
         self:show(self.page)
     elseif action == 'chat.inspector_add' and self.page == 2 then
-        local choice = window:popup_menu_at({'Token', 'ChatGPT 授权', 'Claude 授权'}, 'inspector_add', 'right')
-        if choice then self:open_model(nil, ({'token', 'chatgpt', 'claude'})[choice]) end
-    elseif action == 'chat.inspector_accounts' and self.page == 2 then
-        self:open_accounts()
+        self.model_editor:open()
     elseif action == 'chat.inspector_add' and self.page == 3 then
         self:open_mcp()
     elseif action == 'chat.inspector_refresh' and self.page == 3 then

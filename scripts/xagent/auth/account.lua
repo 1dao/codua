@@ -11,6 +11,34 @@ local function http_call(opts)
     return async.await(function(resolve) http.request(opts, resolve) end)
 end
 
+local function error_text(value)
+    return type(value) == 'string' and value:match('^%s*(.-)%s*$') or ''
+end
+
+local function describe_token_error(err, access_token, refresh_token)
+    if type(err) ~= 'table' then return '未收到错误详情' end
+    local detail = err.oauth_error
+    local code = error_text(type(detail) == 'table' and detail.code or detail)
+    if code == '' and type(detail) == 'table' then code = error_text(detail.type) end
+    local description = error_text(err.error_description)
+    if description == '' and type(detail) == 'table' then description = error_text(detail.message) end
+    if description == '' then description = error_text(err.message) end
+
+    local parts = {}
+    if type(err.status) == 'number' then parts[#parts + 1] = 'HTTP ' .. err.status end
+    if code ~= '' then parts[#parts + 1] = code end
+    if description ~= '' and description ~= code and not description:match('^token endpoint HTTP %d+$') then
+        parts[#parts + 1] = description
+    end
+    local summary = #parts > 0 and table.concat(parts, ' · ') or '未收到错误详情'
+    for _, token in pairs({access_token, refresh_token}) do
+        if type(token) == 'string' and token ~= '' then
+            summary = summary:gsub(token:gsub('(%W)', '%%%1'), '***')
+        end
+    end
+    return summary
+end
+
 -- spec = { label, store_name, provider(proxy, mode), credentials(tokens, previous, now),
 --          port?, callback_path?   -- loopback callback (auth.login)
 --          redirect_uri?, manual?  -- manual flow: the user pastes `code#state`
@@ -69,12 +97,13 @@ function M.new(spec)
         table.sort(list, function(a, b) return a.label < b.label or (a.label == b.label and a.key < b.key) end)
         return list
     end
-    local function put(value)
+    local function put(value, make_default)
         local s = copy(load())
         s.accounts[value.key] = value
-        if not s.accounts[s.default or ''] then s.default = value.key end
+        if make_default or not s.accounts[s.default or ''] then s.default = value.key end
         save(s)
     end
+
     -- Without a key every account is removed.
     function A.logout(key)
         assert(not next(refreshing), label .. ' refresh in progress')
@@ -107,8 +136,8 @@ function M.new(spec)
     end
     function A.cancel() pending = nil; generation = generation + 1 end
     -- query: the loopback callback's parameters, or (manual flow) the pasted
-    -- `code#state` string.
-    function A.finish(query, transport, now)
+    -- `code#state` string. Interactive hosts may select the account as default.
+    function A.finish(query, transport, now, make_default)
         local p = pending
         local login_generation = generation
         assert(p, 'No ' .. label .. ' login pending')
@@ -128,7 +157,7 @@ function M.new(spec)
         assert(tokens, err and err.message or 'Token exchange failed')
         assert(generation == login_generation, label .. ' login cancelled')
         local value = A.credentials(tokens)
-        put(value)
+        put(value, make_default)
         return value
     end
 
@@ -144,12 +173,15 @@ function M.new(spec)
         if refreshing[key] then
             local list = waiters[key]
             local result, err = async.await(function(resolve) list[#list + 1] = resolve end)
-            assert(result, err); return result
+            if not result then error(err, 0) end
+            return result
         end
         refreshing[key] = true; waiters[key] = {}
         local ok, result = pcall(function()
             local tokens, err = oauth.refresh_token(spec.provider(proxy), { refresh_token = value.refresh_token }, transport or http_call)
-            assert(tokens, err and (label .. ' 刷新失败，请重新登录：' .. tostring(err.oauth_error or err.message)) or 'Token refresh failed')
+            if not tokens then
+                error(label .. ' 刷新失败：' .. describe_token_error(err, value.access_token, value.refresh_token), 0)
+            end
             local updated = A.credentials(tokens, value, now)
             put(updated)
             return updated
@@ -157,7 +189,7 @@ function M.new(spec)
         local listeners = waiters[key]
         refreshing[key] = nil; waiters[key] = nil
         for _, resolve in ipairs(listeners) do resolve(ok and result or nil, not ok and result or nil) end
-        assert(ok, result)
+        if not ok then error(result, 0) end
         return result
     end
     return A

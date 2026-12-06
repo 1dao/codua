@@ -595,7 +595,9 @@ function View:step()
     assert(self.window:step())
     if self.window:should_close() then return true end
     if self.native_layout then
-        if self.zoomed_image then
+        if self.native_menu.model_editor.draft then
+            self.native_menu.model_editor:layout()
+        elseif self.zoomed_image then
             self:layout_image_viewer()
         else
             self:layout_welcome()
@@ -622,7 +624,8 @@ function View:step()
             if event.action == 'chat.rename_save' then event.action = 'history_confirm' end
             if event.action == 'chat.rename_cancel' then event.action = 'history_cancel' end
         end
-        if self.native_layout and event.type == 'file_drag_leave' then
+        if self.native_menu and self.native_menu.model_editor:handle(event) then
+        elseif self.native_layout and event.type == 'file_drag_leave' then
             self:set_file_drag(false)
         elseif self.native_layout and (event.type == 'file_drag_enter' or event.type == 'file_drop') then
             if not self.busy and not self.request and not self.history_prompt and not self.zoomed_image then

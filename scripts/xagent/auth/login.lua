@@ -15,7 +15,8 @@ function M.start(opts)
     opts = opts or {}
     local auth = opts.auth or require('xagent.auth.chatgpt')
     assert(not active, 'A ' .. active_label() .. ' login is already running')
-    local a = { auth = auth, clients = {}, expires = os.time() + 300, on_done = opts.on_done }
+    local a = { auth = auth, clients = {}, expires = os.time() + 300, on_done = opts.on_done,
+        make_default = opts.make_default }
     if auth.manual then
         active = a
         local ok, url = pcall(auth.begin, opts.proxy)
@@ -45,7 +46,7 @@ function M.start(opts)
         a.exchanging = true
         -- The UI reports success only after exchange and durable storage succeed.
         local co = coroutine.create(function()
-            local ok, result = pcall(auth.finish, q)
+            local ok, result = pcall(auth.finish, q, nil, nil, a.make_default)
             if active == a then
                 local callback = a.on_done
                 M.cancel()
@@ -81,7 +82,7 @@ function M.finish(code)
     assert(a and a.auth.manual and not a.exchanging, 'No manual login pending')
     a.exchanging = true
     local co = coroutine.create(function()
-        local ok, result = pcall(a.auth.finish, code)
+        local ok, result = pcall(a.auth.finish, code, nil, nil, a.make_default)
         if active == a then
             local cb = a.on_done
             M.cancel()

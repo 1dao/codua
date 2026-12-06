@@ -55,9 +55,25 @@ spec.describe('ChatGPT authentication',function()
         spec.equal(writes,1)
     end)
     spec.it('propagates refresh failures without replacing stored credentials',function()
-        reset({access_token='old',refresh_token='refresh',expires_at=0})
-        local ok=pcall(auth.ensure,nil,function() return nil,{status=400,body='{"error":"invalid_grant"}'} end)
-        spec.equal(ok,false);spec.equal(saved.refresh_token,'refresh');spec.equal(writes,0)
+        reset({access_token = 'old-access', refresh_token = 'fixture-refresh', expires_at = 0})
+        local cases = {
+            {{status = 400, body = '{"error":"invalid_grant","error_description":"Expired credential"}'},
+                'HTTP 400 · invalid_grant · Expired credential'},
+            {{status = 401, body = '{"error":{"code":"refresh_token_reused","message":"Rejected fixture-refresh"}}'},
+                'HTTP 401 · refresh_token_reused · Rejected ***'},
+            {{status = 502, body = '<html>fixture response body</html>'}, 'HTTP 502'},
+            {{status = 403, body = '{"error":{"type":"policy_error"}}'}, 'HTTP 403 · policy_error'},
+        }
+        for _, case in ipairs(cases) do
+            local ok, err = pcall(auth.ensure, nil, function() return nil, case[1] end)
+            spec.equal(ok, false)
+            spec.equal(err, 'ChatGPT 刷新失败：' .. case[2])
+        end
+        local ok, err = pcall(auth.ensure, nil, function() return 'proxy CONNECT rejected: HTTP 407' end)
+        spec.equal(ok, false)
+        spec.equal(err, 'ChatGPT 刷新失败：proxy CONNECT rejected: HTTP 407')
+        spec.equal(saved.refresh_token, 'fixture-refresh')
+        spec.equal(writes, 0)
     end)
     spec.it('extracts account metadata from returned JWT claims',function()
         local jwt='e30.'..json.base64url_encode(json.json_pack({email='test@example.invalid',
@@ -72,12 +88,12 @@ spec.describe('ChatGPT authentication',function()
         end)
         spec.equal(ok,false);spec.equal(writes,0)
     end)
-    local function login(email,acct)
+    local function login(email,acct,make_default)
         local url=auth.begin();local q=httpcodec.parse_query(url:match('%?(.*)'))
         local jwt='e30.'..json.base64url_encode(json.json_pack({email=email,chatgpt_account_id=acct}))..'.test'
         return auth.finish({state=q.state,code='c'},function()
             return token({access_token='access-'..email,refresh_token='refresh-'..email,id_token=jwt,expires_in=3600})
-        end)
+        end,nil,make_default)
     end
     spec.it('keeps several accounts and selects them by key',function()
         reset({access_token='legacy',refresh_token='r',account_id='old',email='old@example.invalid',expires_at=os.time()+3600})
@@ -92,6 +108,16 @@ spec.describe('ChatGPT authentication',function()
         spec.equal(auth.account()~=nil,true)
         spec.equal(pcall(auth.ensure,nil,nil,nil,legacy),false)
         auth.logout();spec.equal(auth.account(),nil);spec.equal(saved,nil)
+    end)
+    spec.it('can select the newly signed-in account without deleting the old default',function()
+        reset({default = 'old', accounts = {old = {
+            key = 'old', access_token = 'old-access', refresh_token = 'old-refresh', expires_at = 0,
+        }}})
+        local fresh = login('fresh@example.invalid', 'acct-fresh', true)
+        spec.equal(saved.default, fresh.key)
+        spec.equal(auth.ensure().access_token, 'access-fresh@example.invalid')
+        spec.equal(auth.account('old').access_token, 'old-access')
+        spec.equal(writes, 1)
     end)
     spec.it('refreshes accounts independently',function()
         reset({default='a',accounts={a={key='a',access_token='a0',refresh_token='ra',expires_at=0},

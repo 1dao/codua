@@ -34,6 +34,7 @@ local startup_mcp, last_mcp_workspace
 local oauth = require('xagent.auth.login')
 local accounts = {chatgpt = require('xagent.auth.chatgpt'), claude = require('xagent.auth.claude')}
 local login_pending, opened_browser
+local model_visibility = {}
 
 return {
     __tick_ms = 16,
@@ -132,6 +133,7 @@ return {
         end
         oauth.start = function(options)
             assert(not login_pending and options.proxy == nil)
+            assert(options.make_default == (options.auth == accounts.chatgpt))
             login_pending = options
             return 'https://example.invalid/' .. options.auth.label
         end
@@ -160,65 +162,35 @@ return {
             return profiles
         end
         local function show_form(_, form, save)
+            if form.accept == '提交授权码' then
+                assert(phase == 'claude_login' and form.fields[1].password)
+                assert(opened_browser == 'https://example.invalid/Claude')
+                assert(save({'incomplete'}))
+                assert(not save({' fixture#state '}))
+                return 'accepted'
+            elseif form.title == '设置 Token' then
+                assert(phase == 'model_token' and form.fields[1].password and form.fields[1].value == '')
+                assert(not save({'fixture-key'}))
+                return 'accepted'
+            elseif form.accept == '删除模型' or form.accept == '退出登录' then
+                assert(phase == 'model_delete' or phase == 'claude_logout')
+                assert(#form.fields == 0)
+                return 'accepted'
+            end
             local values = {}
             for i, field in ipairs(form.fields) do values[i] = field.value end
-            if phase == 'chatgpt_login' or phase == 'claude_login' then
-                if form.accept == '打开浏览器' then
-                    assert(#values == 1 and values[1] == '')
-                    assert(save({'invalid proxy'}))
-                    assert(not save({'direct'}))
-                else
-                    assert(phase == 'claude_login' and form.fields[1].password)
-                    assert(form.accept == '提交授权码' and opened_browser == 'https://example.invalid/Claude')
-                    assert(save({'incomplete'}))
-                    assert(not save({' fixture#state '}))
-                end
-                return 'accepted'
-            elseif phase == 'chatgpt_add' or phase == 'claude_add' then
-                local label = phase == 'chatgpt_add' and 'ChatGPT' or 'Claude'
-                assert(form.title == '新增模型 · ' .. label and #values == 3)
-                assert(save({'', '', 'direct'}))
-                assert(not save({'', label .. '-model', 'direct'}))
-                return 'accepted'
-            elseif phase == 'claude_logout' then
-                assert(form.accept == '退出登录' and #values == 0)
+            assert(#form.fields == 5 and form.fields[5].password and values[5] == '')
+            assert(form.fields[2].options[1].value == 'http')
+            if phase == 'mcp_add' then
+                assert(not form.alternate and values[2] == 'http')
+                assert(save({'fixture_mcp', 'http', '', '[]', ''}))
+                assert(not save({'fixture_mcp', 'http', 'http://127.0.0.1:1/mcp', '[]', ''}))
                 return 'accepted'
             end
-            local is_model = #form.fields == 6
-            local secret = form.fields[5]
-            assert(secret.password and secret.value == '')
-            if not is_model then
-                assert(#form.fields == 5 and form.fields[2].options[1].value == 'http')
-                if phase == 'mcp_add' then
-                    assert(not form.alternate and values[2] == 'http')
-                    assert(save({'fixture_mcp', 'http', '', '[]', ''}))
-                    assert(not save({'fixture_mcp', 'http', 'http://127.0.0.1:1/mcp', '[]', ''}))
-                    return 'accepted'
-                end
-                assert(phase == 'mcp_delete' and form.confirm_alternate and values[1] == 'fixture_mcp')
-                return 'alternate'
-            end
-            assert(form.fields[4].options[3].value == 'responses')
-            local has_token = secret.label:find('留空保留', 1, true)
-            if phase == 'model_cancel' then
-                assert(not form.alternate and values[3] == 'offline' and has_token)
-                return
-            elseif phase == 'model_add' then
-                assert(form.title == '新增模型' and not has_token)
-                assert(save({'', 'https://', '', '', '', ''}))
-                assert(not save({'测试模型', ' http://127.0.0.1:1/v1 ', ' test-model ', '', 'fixture-key',
-                    'http://user:fixture-pass@localhost:8080'}))
-            elseif phase == 'model_edit' then
-                assert(form.confirm_alternate and values[3] == 'test-model' and has_token)
-                assert(values[6] == 'http://user:***@localhost:8080')
-                values[1], values[3] = '改名', 'edited-model'
-                assert(not save(values))
-            else
-                assert(phase == 'model_delete' and form.alternate == '删除模型' and values[3] == 'edited-model')
-                return 'alternate'
-            end
-            return 'accepted'
+            assert(phase == 'mcp_delete' and form.confirm_alternate and values[1] == 'fixture_mcp')
+            return 'alternate'
         end
+
         require('xagent.mcp.bootstrap').bootstrap = function(cwd)
             if not startup_mcp then startup_mcp = cwd end
             last_mcp_workspace = cwd
@@ -263,6 +235,12 @@ return {
             return setmetatable({
                 find = function(_, id)
                     local widget = window:find(id)
+                    if id:match('^model_.*_controls$') then
+                        return {set_visible = function(_, visible)
+                            model_visibility[id] = visible
+                            return widget:set_visible(visible)
+                        end}
+                    end
                     if id ~= 'transcript' then return widget end
                     return setmetatable({
                         set_rich_nodes = function(_, rows, mode)
@@ -525,13 +503,38 @@ return {
             send = {type = 'select', action = 'chat.inspector_select', node_id = '1'}
             phase = 'model_cancel'
         elseif phase == 'model_cancel' then
+            assert(window:get_edit_text('model_id') == 'offline')
+            assert(window:find('model_auth'):get_value() == 1 and not model_visibility.model_oauth_controls)
+            send = {type = 'click', action = 'model.cancel'}
+            phase = 'model_new'
+        elseif phase == 'model_new' then
             assert(not fs.read_file(models_file))
-            menu_picks = {{'inspector_add', 3, 1}}
             send = {type = 'click', action = 'chat.inspector_add'}
+            phase = 'model_validate'
+        elseif phase == 'model_validate' then
+            assert(window:find('model_auth'):get_value() == 1 and not model_visibility.model_oauth_controls)
+            send = {type = 'click', action = 'model.save'}
+            phase = 'model_invalid'
+        elseif phase == 'model_invalid' then
+            assert(window:find('model_status'):get_text():find('模型名称', 1, true))
+            assert(window:set_edit_text('model_name', '测试模型'))
+            assert(window:set_edit_text('model_url', ' http://127.0.0.1:1/v1 '))
+            assert(window:set_edit_text('model_id', ' test-model '))
+            assert(window:set_edit_text('model_proxy', 'http://user:fixture-pass@localhost:8080'))
+            send = {type = 'click', action = 'model.token'}
+            phase = 'model_token'
+        elseif phase == 'model_token' then
+            assert(window:find('model_token'):get_text():find('已设置', 1, true))
+            send = {type = 'click', action = 'model.save'}
             phase = 'model_add'
         elseif phase == 'model_add' then
             assert(models:get_value() == 2)
             send = {type = 'select', action = 'chat.inspector_select', node_id = '2'}
+            phase = 'model_edit_open'
+        elseif phase == 'model_edit_open' then
+            assert(window:get_edit_text('model_proxy') == 'http://user:***@localhost:8080')
+            assert(window:set_edit_text('model_name', '改名') and window:set_edit_text('model_id', 'edited-model'))
+            send = {type = 'click', action = 'model.save'}
             phase = 'model_edit'
         elseif phase == 'model_edit' then
             local saved = assert(require('xagent.config').load_user_models()[1])
@@ -539,6 +542,9 @@ return {
             assert(saved.proxy_own == 'http://user:fixture-pass@localhost:8080')
             assert(models:get_value() == 2)
             send = {type = 'select', action = 'chat.inspector_select', node_id = '2'}
+            phase = 'model_delete_open'
+        elseif phase == 'model_delete_open' then
+            send = {type = 'click', action = 'model.alternate'}
             phase = 'model_delete'
         elseif phase == 'model_delete' then
             assert(#require('xagent.config').load_user_models() == 0 and models:get_value() == 1)
@@ -547,42 +553,80 @@ return {
             local _, tree_y = window:find('inspector_tree'):bounds()
             assert(tree_y == y + 40)
             assert(not window:find('inspector_refresh'):focus())
-            menu_picks = {{'inspector_accounts', 2, 1}}
-            send = {type = 'click', action = 'chat.inspector_accounts'}
+            send = {type = 'click', action = 'chat.inspector_add'}
+            phase = 'oauth_open'
+        elseif phase == 'oauth_open' then
+            assert(not model_visibility.model_oauth_controls and model_visibility.model_token_controls)
+            assert(window:set_edit_text('model_url', 'https://example.invalid/v1'))
+            assert(window:set_edit_text('model_name', '保留名称'))
+            assert(window:set_edit_text('model_id', 'ChatGPT-model'))
+            assert(window:set_edit_text('model_proxy', 'direct'))
+            send = {type = 'change', id = 'model_auth', value = 2}
+            phase = 'chatgpt_selected'
+        elseif phase == 'chatgpt_selected' then
+            assert(window:get_edit_text('model_url') == accounts.chatgpt.endpoint)
+            assert(window:get_edit_text('model_name') == '保留名称')
+            assert(model_visibility.model_oauth_controls and not model_visibility.model_token_controls)
+            assert(window:find('model_login'):get_text() == '登录 ChatGPT')
+            send = {type = 'change', id = 'model_auth', value = 1}
+            phase = 'auth_token_again'
+        elseif phase == 'auth_token_again' then
+            assert(window:get_edit_text('model_url') == 'https://example.invalid/v1')
+            assert(not model_visibility.model_oauth_controls)
+            send = {type = 'change', id = 'model_auth', value = 2}
+            phase = 'chatgpt_ready'
+        elseif phase == 'chatgpt_ready' then
+            send = {type = 'click', action = 'model.login'}
             phase = 'chatgpt_login'
         elseif phase == 'chatgpt_login' then
             assert(oauth.running(accounts.chatgpt) and opened_browser == 'https://example.invalid/ChatGPT')
             phase = 'chatgpt_callback'
         elseif phase == 'chatgpt_callback' then
             assert(not oauth.running() and accounts.chatgpt.account())
-            assert(window:find('inspector_description'):get_text() == 'ChatGPT 已登录')
-            menu_picks = {{'inspector_add', 3, 2}}
-            send = {type = 'click', action = 'chat.inspector_add'}
+            assert(window:find('model_status'):get_text() == 'ChatGPT 已登录')
+            send = {type = 'click', action = 'model.save'}
             phase = 'chatgpt_add'
         elseif phase == 'chatgpt_add' then
             local model = assert(require('xagent.config').load_user_models()[1])
             assert(model.base_url == accounts.chatgpt.endpoint and model.api_format == 'responses' and not model.api_key)
-            menu_picks = {{'inspector_accounts', 3, 3}}
-            send = {type = 'click', action = 'chat.inspector_accounts'}
+            assert(model.name == '保留名称' and model.model == 'ChatGPT-model')
+            send = {type = 'click', action = 'chat.inspector_add'}
+            phase = 'claude_open'
+        elseif phase == 'claude_open' then
+            assert(window:find('model_auth'):get_value() == 1)
+            send = {type = 'change', id = 'model_auth', value = 3}
+            phase = 'claude_selected'
+        elseif phase == 'claude_selected' then
+            assert(window:find('model_login'):get_text() == '登录 Claude' and not model_visibility.model_token_controls)
+            assert(window:set_edit_text('model_id', 'Claude-model'))
+            assert(window:set_edit_text('model_proxy', 'direct'))
+            send = {type = 'click', action = 'model.login'}
             phase = 'claude_login'
         elseif phase == 'claude_login' then
             assert(not oauth.running() and accounts.claude.account())
-            menu_picks = {{'inspector_add', 3, 3}}
-            send = {type = 'click', action = 'chat.inspector_add'}
+            send = {type = 'click', action = 'model.save'}
             phase = 'claude_add'
         elseif phase == 'claude_add' then
             local model = assert(require('xagent.config').load_user_models()[2])
             assert(model.base_url == accounts.claude.endpoint and model.api_format == 'anthropic')
             assert(model.auth_type == 'claude' and not model.api_key)
-            menu_picks = {{'inspector_accounts', 4, 4}}
-            send = {type = 'click', action = 'chat.inspector_accounts'}
+            send = {type = 'select', action = 'chat.inspector_select', node_id = '3'}
+            phase = 'claude_edit'
+        elseif phase == 'claude_edit' then
+            assert(window:find('model_auth'):get_value() == 3)
+            assert(window:find('model_logout'):get_text() == '退出 Claude')
+            send = {type = 'click', action = 'model.logout'}
             phase = 'claude_logout'
         elseif phase == 'claude_logout' then
             assert(not accounts.claude.account() and accounts.chatgpt.account())
-            assert(window:find('inspector_description'):get_text() == 'Claude 已退出。')
+            assert(window:find('model_status'):get_text() == 'Claude 已退出。')
+            send = {type = 'click', action = 'model.cancel'}
+            phase = 'oauth_closed'
+        elseif phase == 'oauth_closed' then
             assert(models:set_value(1))
             send = {type = 'change', id = 'models', value = 1}
             phase = 'oauth_done'
+
         elseif phase == 'oauth_done' then
             menu_picks = {{'main_menu', 5, 3}}
             send = {type = 'click', action = 'chat.main_menu'}
