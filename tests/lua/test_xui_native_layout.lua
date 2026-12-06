@@ -31,6 +31,9 @@ local history_id = 'other-project-session'
 local watch_id
 local log_record
 local startup_mcp, last_mcp_workspace
+local oauth = require('xagent.auth.login')
+local accounts = {chatgpt = require('xagent.auth.chatgpt'), claude = require('xagent.auth.claude')}
+local login_pending, opened_browser
 
 return {
     __tick_ms = 16,
@@ -109,12 +112,49 @@ return {
             return get_config(name, ...)
         end
         local config = require('xagent.config')
+        for _, account in pairs(accounts) do
+            local credential
+            account.set_storage({
+                load = function() return credential end,
+                save = function(value) credential = value; return true end,
+            })
+        end
+        local function finish_login()
+            local pending = assert(login_pending)
+            local credential = {account_id = 'fixture', access_token = 'fixture-oauth'}
+            local account = pending.auth
+            account.set_storage({
+                load = function() return credential end,
+                save = function(value) credential = value; return true end,
+            })
+            login_pending = nil
+            pending.on_done(true)
+        end
+        oauth.start = function(options)
+            assert(not login_pending and options.proxy == nil)
+            login_pending = options
+            return 'https://example.invalid/' .. options.auth.label
+        end
+        oauth.running = function(auth) return login_pending ~= nil and (not auth or login_pending.auth == auth) end
+        oauth.cancel = function() login_pending = nil end
+        oauth.tick = function()
+            if phase == 'chatgpt_callback' then finish_login() end
+        end
+        oauth.finish = function(code)
+            assert(login_pending.auth == accounts.claude and code == 'fixture#state')
+            finish_login()
+        end
+        require('xagent.ui.open_url').open = function(url)
+            opened_browser = url
+            return true
+        end
         config.models_file = function() return models_file end
         config.load_profiles = function()
             local profiles = {{name = '离线模型', model = 'offline', api_key = 'fixture',
                 key = 'cfg', base_url = 'http://127.0.0.1:1/v1', api_format = 'openai'}}
             for i, profile in ipairs(config.load_user_models()) do
                 profile.source, profile.json_index, profile.name_own = 'json', i, profile.name
+                if profile.base_url == accounts.chatgpt.endpoint then profile.auth_type = 'chatgpt' end
                 profiles[#profiles + 1] = profile
             end
             return profiles
@@ -122,6 +162,28 @@ return {
         local function show_form(_, form, save)
             local values = {}
             for i, field in ipairs(form.fields) do values[i] = field.value end
+            if phase == 'chatgpt_login' or phase == 'claude_login' then
+                if form.accept == '打开浏览器' then
+                    assert(#values == 1 and values[1] == '')
+                    assert(save({'invalid proxy'}))
+                    assert(not save({'direct'}))
+                else
+                    assert(phase == 'claude_login' and form.fields[1].password)
+                    assert(form.accept == '提交授权码' and opened_browser == 'https://example.invalid/Claude')
+                    assert(save({'incomplete'}))
+                    assert(not save({' fixture#state '}))
+                end
+                return 'accepted'
+            elseif phase == 'chatgpt_add' or phase == 'claude_add' then
+                local label = phase == 'chatgpt_add' and 'ChatGPT' or 'Claude'
+                assert(form.title == '新增模型 · ' .. label and #values == 3)
+                assert(save({'', '', 'direct'}))
+                assert(not save({'', label .. '-model', 'direct'}))
+                return 'accepted'
+            elseif phase == 'claude_logout' then
+                assert(form.accept == '退出登录' and #values == 0)
+                return 'accepted'
+            end
             local is_model = #form.fields == 6
             local secret = form.fields[5]
             assert(secret.password and secret.value == '')
@@ -464,6 +526,7 @@ return {
             phase = 'model_cancel'
         elseif phase == 'model_cancel' then
             assert(not fs.read_file(models_file))
+            menu_picks = {{'inspector_add', 3, 1}}
             send = {type = 'click', action = 'chat.inspector_add'}
             phase = 'model_add'
         elseif phase == 'model_add' then
@@ -484,6 +547,43 @@ return {
             local _, tree_y = window:find('inspector_tree'):bounds()
             assert(tree_y == y + 40)
             assert(not window:find('inspector_refresh'):focus())
+            menu_picks = {{'inspector_accounts', 2, 1}}
+            send = {type = 'click', action = 'chat.inspector_accounts'}
+            phase = 'chatgpt_login'
+        elseif phase == 'chatgpt_login' then
+            assert(oauth.running(accounts.chatgpt) and opened_browser == 'https://example.invalid/ChatGPT')
+            phase = 'chatgpt_callback'
+        elseif phase == 'chatgpt_callback' then
+            assert(not oauth.running() and accounts.chatgpt.account())
+            assert(window:find('inspector_description'):get_text() == 'ChatGPT 已登录')
+            menu_picks = {{'inspector_add', 3, 2}}
+            send = {type = 'click', action = 'chat.inspector_add'}
+            phase = 'chatgpt_add'
+        elseif phase == 'chatgpt_add' then
+            local model = assert(require('xagent.config').load_user_models()[1])
+            assert(model.base_url == accounts.chatgpt.endpoint and model.api_format == 'responses' and not model.api_key)
+            menu_picks = {{'inspector_accounts', 3, 3}}
+            send = {type = 'click', action = 'chat.inspector_accounts'}
+            phase = 'claude_login'
+        elseif phase == 'claude_login' then
+            assert(not oauth.running() and accounts.claude.account())
+            menu_picks = {{'inspector_add', 3, 3}}
+            send = {type = 'click', action = 'chat.inspector_add'}
+            phase = 'claude_add'
+        elseif phase == 'claude_add' then
+            local model = assert(require('xagent.config').load_user_models()[2])
+            assert(model.base_url == accounts.claude.endpoint and model.api_format == 'anthropic')
+            assert(model.auth_type == 'claude' and not model.api_key)
+            menu_picks = {{'inspector_accounts', 4, 4}}
+            send = {type = 'click', action = 'chat.inspector_accounts'}
+            phase = 'claude_logout'
+        elseif phase == 'claude_logout' then
+            assert(not accounts.claude.account() and accounts.chatgpt.account())
+            assert(window:find('inspector_description'):get_text() == 'Claude 已退出。')
+            assert(models:set_value(1))
+            send = {type = 'change', id = 'models', value = 1}
+            phase = 'oauth_done'
+        elseif phase == 'oauth_done' then
             menu_picks = {{'main_menu', 5, 3}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'mcp_catalog'

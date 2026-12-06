@@ -10,6 +10,7 @@ local xpath = dofile('scripts/core/share/xpath.lua')
 local process = require('xagent.proc.subprocess')
 local session = require('xagent.session.session')
 local config = require('xagent.config')
+local oauth_login = require('xagent.auth.login')
 local rich_text = require('xagent.ui.xui_rich_text')
 local system_prompt = require('xagent.context.system_prompt')
 local xutils = require('xutils')
@@ -172,6 +173,7 @@ end
 
 local function update()
     if not window then return end
+    oauth_login.tick()
     assert(window.ui:step())
     if window.ui:should_close() then
         local ok = not window.test or window.ui:test_passed()
@@ -423,6 +425,7 @@ end
 
 local function uninit()
     if window then window.closing = true end
+    oauth_login.cancel()
     if conversation then conversation.cancelled = true end
     if window and window.ui then window.ui:close() end
     if window and window.tools then window.tools:shutdown()

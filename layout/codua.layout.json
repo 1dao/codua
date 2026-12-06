@@ -121,6 +121,7 @@
             {"type": "label", "id": "inspector_title", "theme": "heading", "left": 12, "top": 6, "width": 132, "height": 28},
             {"type": "button", "id": "inspector_refresh", "right": 44, "top": 6, "width": 28, "height": 28, "text": "↻", "radius": 6, "on_click": "chat.inspector_refresh"},
             {"type": "button", "id": "inspector_add", "theme": "add", "right": 76, "top": 6, "width": 28, "height": 28, "text": "+", "radius": 6, "on_click": "chat.inspector_add"},
+            {"type": "button", "id": "inspector_accounts", "right": 76, "top": 6, "width": 48, "height": 28, "text": "账号", "radius": 6, "visible": false, "on_click": "chat.inspector_accounts"},
             {"type": "button", "id": "inspector_action", "right": 76, "top": 6, "width": 48, "height": 28, "text": "返回", "radius": 6, "on_click": "chat.inspector_action"},
             {"type": "button", "id": "inspector_close", "right": 12, "top": 6, "width": 28, "height": 28, "text": "×", "radius": 6, "on_click": "chat.inspector_close"},
             {"type": "label", "id": "inspector_description", "theme": "secondary", "left": 12, "right": 12, "top": 38, "height": 24},

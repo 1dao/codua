@@ -48,7 +48,7 @@ local function models(fields, state)
             if format == config.infer_api_format(selected.base_url) then format = '' end
             return {'ok', selected.name_own or '', selected.base_url or '', selected.model or '',
                 format or '', '', proxy.redact(selected.proxy_own) or '', remove,
-                (selected.api_key and selected.api_key ~= '') and '1' or '0'}
+                (selected.api_key and selected.api_key ~= '') and '1' or '0', selected.auth_type or ''}
         end
         return {'ok', selected.name or '', selected.base_url or '', selected.model or '',
             selected.api_format or '', selected.auth_style or '', selected.auth_type or '',
@@ -65,6 +65,22 @@ local function models(fields, state)
     elseif action == 'model-save' or action == 'model-add' then
         local edits = {name = fields[3], base_url = fields[4], model = fields[5],
             api_format = fields[6], api_key = fields[7], proxy = fields[8] ~= '' and fields[8] or nil}
+        local auth_type = fields[11]
+        if auth_type == 'chatgpt' or auth_type == 'claude' then
+            local account = require('xagent.auth.' .. auth_type)
+            local ok, credential = pcall(account.account)
+            if not ok or not credential then return {'error', '请先登录 ' .. account.label .. '。'} end
+            local resolved = config.resolve_proxy(edits.proxy)
+            if resolved and edits.proxy ~= (selected and proxy.redact(selected.proxy_own)) and not proxy.parse(resolved) then
+                return {'error', '代理地址格式错误。'}
+            end
+            edits.base_url = account.endpoint
+            edits.api_format = auth_type == 'chatgpt' and 'responses' or 'anthropic'
+            edits.api_key = nil
+            if auth_type == 'claude' and (not selected or selected.auth_type ~= auth_type) then
+                edits.auth_type = 'claude'
+            end
+        end
         if not edits.base_url or not edits.base_url:match('^https?://[^/%s?#]+') or
             edits.base_url:find('%s') or not edits.model or not edits.model:find('%S') then
             return {'error', '请填写 HTTP(S) 服务地址和模型名称。'}
