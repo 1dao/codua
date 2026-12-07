@@ -13,6 +13,7 @@ local config = require('xagent.config')
 local oauth_login = require('xagent.auth.login')
 local rich_text = require('xagent.ui.xui_rich_text')
 local system_prompt = require('xagent.context.system_prompt')
+local tokens = require('xagent.context.tokens')
 local xutils = require('xutils')
 
 local window, network_started
@@ -207,6 +208,13 @@ local function ensure_workspace(entry, profile)
     return window.tools:ensure_workspace(entry.session.cwd, profile and profile.verify)
 end
 
+local function turn_status(entry, status)
+    local ratio = window.cache_hits[entry.session.id]
+    if ratio == nil then return status end
+    local hit = string.format('本轮缓存命中 %d%%', math.floor(ratio * 100 + 0.5))
+    return status and status ~= '' and status .. ' · ' .. hit or hit
+end
+
 local function show_current(status)
     local entry = window.current
     if not entry then return end
@@ -215,7 +223,7 @@ local function show_current(status)
         reply(entry, 'stream', status or turn.status, {partial = turn.partial})
         turn.next_publish, turn.dirty = xtimer.now_ms() + stream_interval_ms, false
     else
-        reply(entry, 'idle', status or entry.status)
+        reply(entry, 'idle', status or turn_status(entry, entry.status))
     end
 end
 
@@ -252,8 +260,12 @@ local function finish_turn(turn, ok, result)
         status = status .. ' 会话保存失败。'
     end
     entry.status = status
+    local usage = ok and result and result.stop_reason ~= 'error' and result.usage
+    window.cache_hits[current.id] = tokens.cache_hit_ratio(usage)
     if window.current == entry then
-        reply(entry, 'sent', status, {history = history, resolved = resolved, request_token = turn.request_token})
+        reply(entry, 'sent', turn_status(entry, status), {
+            history = history, resolved = resolved, request_token = turn.request_token,
+        })
     elseif window.parallel then
         window.unread[entry.token] = true
     end
@@ -370,6 +382,7 @@ local function handle_request(token, action, profile_index, prompt)
             return
         end
         window.unread[token] = nil
+        window.cache_hits[current.id] = nil
         window.current = new_entry(current.cwd)
         local history = reload_history()
         reply(window.current, 'idle', '会话已删除。', {
@@ -456,7 +469,8 @@ local function init()
     local items = session.list(dir)
     local data, sessions = history_payload(items, profiles)
     window = {sessions = sessions, saved_items = items, history_dir = dir, profiles = profiles,
-        default_cwd = xutils.cwd(), parallel = use_lua, turns = {}, unsaved = {}, unread = {}}
+        default_cwd = xutils.cwd(), parallel = use_lua, turns = {}, unsaved = {}, unread = {},
+        cache_hits = {}}
     window.busy = function() return next(window.turns) ~= nil end
     window.cwd = function() return window.current and window.current.session.cwd or window.default_cwd end
     window.tools = require('xagent.ui.xui_tools').new()

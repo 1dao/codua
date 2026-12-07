@@ -235,7 +235,13 @@ return {
             local response = {role = 'assistant', content = final}
             opts.messages[#opts.messages + 1] = response
             opts.on_event({type = 'assistant', message = response})
-            return {stop_reason = 'end_turn', usage = {}}
+            local usage = {}
+            if content == parallel_a then
+                usage = {input_tokens = 60, cache_creation_input_tokens = 40, cache_read_input_tokens = 300}
+            elseif content == parallel_b then
+                usage = {input_tokens = 120}
+            end
+            return {stop_reason = 'end_turn', usage = usage}
         end
         local open = native_view.open
         native_view.open = function(theme, restore_theme)
@@ -897,13 +903,14 @@ return {
             local a, b = parallel_jobs[parallel_a], parallel_jobs[parallel_b]
             assert(not a.opts.should_stop() and b.opts.should_stop())
             assert(coroutine.resume(b.thread))
-            assert(activity:get_text() == '已停止。')
+            assert(activity:get_text() == '已停止。 · 本轮缓存命中 0%')
             assert(window:set_edit_text('editor', 'B 的未发送草稿'))
             send = {type = 'select', action = 'chat.history.open', node_id = parallel_token}
             phase = 'parallel_read_a'
         elseif phase == 'parallel_read_a' then
             local token, label = window:find('history'):get_selection()
             assert(token == parallel_token and not label:find('●', 1, true))
+            assert(status == '本轮缓存命中 75%', status)
             local persisted = {}
             for _, item in ipairs(sessions.list(dir)) do
                 local saved = assert(sessions.load(item.path))
@@ -914,6 +921,7 @@ return {
             send = {type = 'select', action = 'chat.history.open', node_id = parallel_b_token}
             phase = 'parallel_draft'
         elseif phase == 'parallel_draft' then
+            assert(status == '本轮缓存命中 0%', status)
             assert(window:get_edit_text('editor') == 'B 的未发送草稿')
             print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
             xthread.stop(0)
