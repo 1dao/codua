@@ -497,6 +497,13 @@ local function make_on_event(tab, sess)
     end
 end
 
+local function run_and_save(sess, handler)
+    local first_turn = sess:turn_count() == 1
+    sess:run(handler, true)
+    local ok, saved = pcall(function() return sess:save() end)
+    if ok and saved and first_turn then S.history_items = session.list() end
+end
+
 -- Slash commands handled locally (not sent to the model). Returns true if the
 -- input was a command (and was consumed).
 -- ── MCP servers: shared by /mcp and the settings panel ──────────────────────
@@ -772,7 +779,7 @@ local function handle_slash(text)
         sess.cancelled = nil
         sess:add_user(prompt)
         local co = coroutine.create(function()
-            sess:run(handler); pcall(function() sess:save() end)
+            run_and_save(sess, handler)
         end)
         local ok, err = coroutine.resume(co)
         if not ok then handler({ type = 'error', error = err }) end
@@ -828,10 +835,7 @@ local function submit()
     sess:add_user(content)
 
     local co = coroutine.create(function()
-        local first_turn = sess:turn_count() == 1
-        sess:run(handler, true)
-        local ok, saved = pcall(function() return sess:save() end)
-        if ok and saved and first_turn then S.history_items = session.list() end
+        run_and_save(sess, handler)
     end)
     local ok, err = coroutine.resume(co)
     if not ok then handler({ type = 'error', error = err }) end

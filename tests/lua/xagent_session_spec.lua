@@ -53,10 +53,9 @@ spec.describe('first-turn title', function()
         provider.stream_message = function(_, params, cb)
             requests = requests + 1
             spec.equal(#params.messages, 1)
-            spec.equal(params.messages[1].content, '帮我检查会话保存逻辑')
             spec.equal(params.tools, nil)
             if fail then return cb.on_error('offline') end
-            cb.on_done({message = {content = {{type = 'text', text = ' 检查会话保存\n'}}}})
+            cb.on_done({message = {role = 'assistant', content = {{type = 'text', text = ' 检查会话保存\n'}}}})
         end
 
         local ok, err = pcall(function()
@@ -85,6 +84,60 @@ spec.describe('first-turn title', function()
             spec.equal(requests, 2)
         end)
         loop.run, provider.stream_message = original_run, original_stream
+        assert(ok, err)
+    end)
+
+    spec.it('waits beyond the old title deadline and keeps the fallback on timeout', function()
+        local timer = require('xtimer')
+        local original_run, original_stream, original_add = loop.run, provider.stream_message, timer.add
+        local deadline, fire_timeout, request, timer_deleted
+        loop.run = function(opts)
+            opts.on_event({type = 'assistant', message = {role = 'assistant', content = {
+                {type = 'thinking', thinking = 'private reasoning'},
+                {type = 'text', text = '保存文件后刷新历史列表。'},
+            }}})
+            opts.on_event({type = 'done', stop_reason = 'end_turn'})
+            return {stop_reason = 'end_turn'}
+        end
+        timer.add = function(ms, callback)
+            deadline, fire_timeout, timer_deleted = ms, callback, false
+            return {del = function() timer_deleted = true end}
+        end
+        provider.stream_message = function(_, params, cb)
+            request = {params = params, callbacks = cb}
+        end
+        local ok, err = pcall(function()
+            local function begin()
+                local s = session.new({cfg = {}}):add_user('检查会话保存逻辑')
+                local co = coroutine.create(function() s:run(nil, true) end)
+                assert(coroutine.resume(co))
+                spec.equal(coroutine.status(co), 'suspended')
+                return s, co
+            end
+            local reply = {message = {role = 'assistant', content = {{type = 'text', text = '刷新会话列表'}}}}
+            local s, co = begin()
+            spec.equal(deadline > 6000, true)
+            spec.equal(request.params.max_tokens > 128, true)
+            spec.equal(request.params.messages[1].content,
+                'User request:\n检查会话保存逻辑\n\nAssistant reply:\n保存文件后刷新历史列表。')
+            request.callbacks.on_done(reply)
+            spec.equal(coroutine.status(co), 'dead')
+            spec.equal(timer_deleted, true)
+            spec.equal(s.title, '刷新会话列表')
+
+            s, co = begin()
+            fire_timeout()
+            request.callbacks.on_done(reply)
+            spec.equal(coroutine.status(co), 'dead')
+            spec.equal(s.title, '检查会话保存逻辑')
+
+            s, co = begin()
+            s.title = '手动改名'
+            request.callbacks.on_done(reply)
+            spec.equal(coroutine.status(co), 'dead')
+            spec.equal(s.title, '手动改名')
+        end)
+        loop.run, provider.stream_message, timer.add = original_run, original_stream, original_add
         assert(ok, err)
     end)
 end)
