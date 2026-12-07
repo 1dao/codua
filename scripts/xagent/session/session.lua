@@ -355,7 +355,8 @@ function Session:run(on_event, auto_title)
         system = system,
         tools = self.tools,
         ctx = { cwd = self.cwd, session_id = self.id, confirm = self.confirm, tool_guard = self.tool_guard,
-            request_user_input = self.request_user_input },
+            request_user_input = self.request_user_input, tool_registry = self.tool_registry,
+            mcp_registry = self.mcp_registry },
         max_tokens = self.max_tokens,
         on_event = function(event)
             if event.type == 'assistant' then

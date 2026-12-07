@@ -25,8 +25,8 @@ return {
     is_read_only = function() return true end,
     is_concurrency_safe = function() return true end,
 
-    call = function(input)
-        local all = mcp_registry.connected()
+    call = function(input, ctx)
+        local all = (ctx and ctx.mcp_registry or mcp_registry).connected()
         local targets = all
         if input.server and input.server ~= '' then
             targets = {}

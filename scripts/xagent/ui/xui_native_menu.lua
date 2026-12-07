@@ -280,7 +280,7 @@ function Menu:show_detail(detail)
 end
 
 function Menu:pick_workspace()
-    if self.view.busy or self.view.request then return end
+    if self.view.request then return end
     local directory = self.window:select_folder({title = '选择工作区', directory = self.view.workspace})
     if directory then
         self.directory = nil

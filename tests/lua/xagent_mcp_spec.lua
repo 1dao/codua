@@ -236,6 +236,41 @@ spec.describe('mcp.bootstrap reload', function()
         for _, t in ipairs(tool_registry.all()) do spec.truthy(t.name ~= 'mcp__gone__t') end
         os.remove(dir)
     end)
+
+    spec.it('keeps tools with the same MCP name isolated across workspaces', function()
+        local tool_registry = require('xagent.tools.registry')
+        local bootstrap = require('xagent.mcp.bootstrap')
+        local config = require('xagent.mcp.config')
+        local client = require('xagent.mcp.client')
+        local old_load, old_new = config.load, client.new
+        local closed = {}
+        config.load = function(cwd)
+            return {shared = {type = 'http', workspace = cwd}}, {}
+        end
+        client.new = function(name, cfg)
+            return {
+                name = name, status = 'connected', connect = function() return true end,
+                list_tools = function() return {{name = 'identify', inputSchema = {type = 'object'}}} end,
+                call_tool = function() return {content = {{type = 'text', text = cfg.workspace}}} end,
+                close = function() closed[cfg.workspace] = true end,
+            }
+        end
+        local a = {connections = mcp_reg.new(), tools = tool_registry.new()}
+        local b = {connections = mcp_reg.new(), tools = tool_registry.new()}
+        local ok, err = pcall(function()
+            spec.equal(bootstrap.bootstrap('project-a', a).tool_count, 1)
+            spec.equal(bootstrap.bootstrap('project-b', b).tool_count, 1)
+            local name = 'mcp__shared__identify'
+            spec.equal(a.tools.find(name).call({}).content, 'project-a')
+            spec.equal(b.tools.find(name).call({}).content, 'project-b')
+            spec.nil_value(tool_registry.find(name))
+            bootstrap.shutdown(b.connections)
+            spec.truthy(closed['project-b'])
+            spec.nil_value(closed['project-a'])
+        end)
+        config.load, client.new = old_load, old_new
+        if not ok then error(err, 0) end
+    end)
 end)
 
 spec.describe('mcp.transport_http.parse_body', function()

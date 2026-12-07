@@ -171,11 +171,12 @@ local function init()
             step = function()
                 -- The fixture sends scripted actions back to back. Let MCP
                 -- handshakes finish just as the settings UI requires.
-                if settings('tools'):match('^ok%zconnecting%z') then return true end
+                local catalog = settings('tools')
+                if catalog:match('^ok%zconnecting%z') then return true end
                 if first_step then
                     first_step = false
-                    local entry = assert(require('xagent.mcp.registry').get('fixture_project'))
-                    spec.equal(entry.connection.status, 'connected')
+                    spec.contains(catalog, 'fixture_project')
+                    spec.contains(catalog, 'mcp__fixture_project__inspect')
                 end
                 return chat:step()
             end,

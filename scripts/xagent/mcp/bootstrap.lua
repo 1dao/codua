@@ -17,12 +17,15 @@
 local config       = require('xagent.mcp.config')
 local client       = require('xagent.mcp.client')
 local fetch_tools  = require('xagent.mcp.fetch_tools')
-local mcp_registry = require('xagent.mcp.registry')
-local tool_registry = require('xagent.tools.registry')
+local default_mcp_registry = require('xagent.mcp.registry')
+local default_tool_registry = require('xagent.tools.registry')
 
 local M = {}
 
-local resource_tools_registered = false
+local resource_tools = {
+    {'ListMcpResources', 'xagent.tools.list_mcp_resources'},
+    {'ReadMcpResource', 'xagent.tools.read_mcp_resource'},
+}
 
 -- bootstrap(cwd, opts) where opts may carry { verify = <bool for TLS> }.
 -- Returns a summary:
@@ -30,6 +33,8 @@ local resource_tools_registered = false
 --     servers = { { name, status, tools, error }, ... } }
 function M.bootstrap(cwd, opts)
     opts = opts or {}
+    local mcp_registry = opts.connections or default_mcp_registry
+    local tool_registry = opts.tools or default_tool_registry
     local servers, errors = config.load(cwd, opts.user_file)
 
     for _, entry in ipairs(mcp_registry.all()) do
@@ -55,6 +60,7 @@ function M.bootstrap(cwd, opts)
         if cfg.type == 'stdio' and cfg.cwd == nil and cwd and cwd ~= '' then cfg.cwd = cwd end
 
         local c = client.new(name, cfg)
+        mcp_registry.set(name, c)
         local ok = c:connect()
         local tools = {}
         if ok then
@@ -80,14 +86,9 @@ function M.bootstrap(cwd, opts)
 
     -- Register the resource tools lazily — only when a server actually advertises
     -- resources, so the tool list stays lean otherwise. Idempotent.
-    if any_resources and not resource_tools_registered then
-        tool_registry.register(require('xagent.tools.list_mcp_resources'))
-        tool_registry.register(require('xagent.tools.read_mcp_resource'))
-        resource_tools_registered = true
-    elseif not any_resources and resource_tools_registered then
-        tool_registry.unregister(require('xagent.tools.list_mcp_resources').name)
-        tool_registry.unregister(require('xagent.tools.read_mcp_resource').name)
-        resource_tools_registered = false
+    for _, resource in ipairs(resource_tools) do
+        if any_resources then tool_registry.register(require(resource[2]))
+        else tool_registry.unregister(resource[1]) end
     end
 
     return summary
@@ -95,9 +96,9 @@ end
 
 -- Stop every stdio server right away (the process is exiting and timers will
 -- not fire again). Idempotent.
-function M.shutdown()
-    for _, entry in ipairs(mcp_registry.all()) do
-        if entry.connection and entry.connection.close then entry.connection:close(true) end
+function M.shutdown(connections, now)
+    for _, entry in ipairs((connections or default_mcp_registry).all()) do
+        if entry.connection and entry.connection.close then entry.connection:close(now ~= false) end
     end
 end
 

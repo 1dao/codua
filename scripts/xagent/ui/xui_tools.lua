@@ -24,50 +24,63 @@ function M.new()
     end
     builtin[#builtin + 1] = require('xagent.tools.todo_write').tool
     for _, tool in ipairs(require('xagent.tools.file_ops').tools()) do builtin[#builtin + 1] = tool end
-    for _, tool in ipairs(builtin) do registry.register(tool) end
-    return setmetatable({builtin = builtin}, Tools)
+    return setmetatable({builtin = builtin, workspaces = {}}, Tools)
 end
 
-function Tools:load(cwd, verify)
-    self.connecting, self.cwd_key = true, workspace_key(cwd)
-    local ok, result = pcall(bootstrap.bootstrap, cwd, {verify = verify})
-    self.connecting = false
-    self.summary = ok and result or {errors = {'无法加载 MCP 服务器。'}}
-    return ok
-end
-
-function Tools:prepare(cwd, verify)
-    if self.cwd_key ~= workspace_key(cwd) then self:load(cwd, verify) end
-    return registry.to_api_params(), connections.instructions()
-end
-
-function Tools:start(cwd, verify)
+function Tools:start(workspace, cwd, verify)
+    workspace.connecting = true
     local co = coroutine.create(function()
-        self:load(cwd, verify)
-        while self.next_workspace do
-            local next_workspace = self.next_workspace
-            self.next_workspace = nil
-            self:load(next_workspace.cwd, next_workspace.verify)
-        end
+        repeat
+            workspace.reload, workspace.stale = nil, nil
+            local ok, result = pcall(bootstrap.bootstrap, cwd, {
+                verify = verify, connections = workspace.connections, tools = workspace.registry,
+            })
+            workspace.summary = ok and result or {errors = {'无法加载 MCP 服务器。'}}
+            if workspace.reload then verify = workspace.reload.verify end
+        until not workspace.reload
+        workspace.connecting = false
     end)
-    return coroutine.resume(co)
+    assert(coroutine.resume(co))
 end
 
 function Tools:ensure_workspace(cwd, verify)
-    local already_loaded = self.cwd_key == workspace_key(cwd)
-    if self.connecting then
-        if not already_loaded then
-            self.next_workspace = {cwd = cwd, verify = verify}
-        elseif not self.next_workspace or workspace_key(self.next_workspace.cwd) ~= self.cwd_key then
-            self.next_workspace = nil
+    local key = workspace_key(cwd)
+    local workspace = self.workspaces[key]
+    if not workspace then
+        workspace = {connections = connections.new(), registry = registry.new()}
+        for _, tool in ipairs(self.builtin) do workspace.registry.register(tool) end
+        self.workspaces[key] = workspace
+        self:start(workspace, cwd, verify)
+    elseif workspace.stale then
+        if workspace.connecting then
+            -- Let the current handshake finish before replacing its connections.
+            workspace.reload = {verify = verify}
+        else
+            self:start(workspace, cwd, verify)
         end
-    elseif not already_loaded then
-        self:start(cwd, verify)
+    end
+    return workspace
+end
+
+function Tools:prune(cwd, turns)
+    local selected = workspace_key(cwd)
+    local retained = {}
+    for _, turn in pairs(turns) do retained[turn.workspace] = true end
+    for key, workspace in pairs(self.workspaces) do
+        if key ~= selected and not workspace.connecting and not retained[workspace] then
+            bootstrap.shutdown(workspace.connections, false)
+            self.workspaces[key] = nil
+        end
     end
 end
 
+function Tools:reset()
+    for _, workspace in pairs(self.workspaces) do bootstrap.shutdown(workspace.connections) end
+    self.workspaces = {}
+end
+
 function Tools:shutdown()
-    bootstrap.shutdown()
+    self:reset()
     subprocess.shutdown()
 end
 
@@ -78,15 +91,16 @@ local connection_label = {
 
 function Tools:catalog(cwd, compact)
     local servers, errors = mcp_config.load(cwd)
-    local same_workspace = self.cwd_key == workspace_key(cwd)
-    if same_workspace and self.summary then errors = self.summary.errors end
-    local fields = {'ok', self.connecting and 'connecting' or 'ready'}
+    local workspace = self.workspaces[workspace_key(cwd)]
+    if workspace and workspace.summary then errors = workspace.summary.errors end
+    local pending = workspace and workspace.connecting
+    local fields = {'ok', pending and 'connecting' or 'ready'}
     local names = {}
     for name in pairs(servers) do names[#names + 1] = name end
     table.sort(names)
     for _, name in ipairs(names) do
         local cfg = servers[name]
-        local item = same_workspace and connections.get(name)
+        local item = workspace and workspace.connections.get(name)
         local status = item and item.connection.status
         local scope = cfg.scope == 'project' and '项目' or '用户'
         local caption = string.format('%s · %s · %s · %s', name, cfg.type, scope,
@@ -96,7 +110,7 @@ function Tools:catalog(cwd, compact)
             caption = string.format('%s · %s · %d 工具', name, cfg.type, item and #item.tools or 0)
             if status ~= 'connected' then
                 caption = caption .. ' · ' .. (status and (connection_label[status] or status)
-                    or (self.connecting and (same_workspace and '连接中' or '等待连接') or '尚未加载'))
+                    or (pending and '等待连接' or '尚未加载'))
             end
         end
         fields[#fields + 1] = 'mcp'
@@ -184,13 +198,8 @@ function Tools:request(fields, state)
     if not success then return {'error', err or '无法更新 MCP 配置。'} end
     local selected = state.profiles[tonumber(fields[8]) or 1]
     local verify = selected and selected.verify
-    if self.connecting then
-        -- The running handshake uses its own config snapshot. Reload the saved
-        -- config after it finishes rather than clearing the registry mid-load.
-        self.next_workspace = {cwd = cwd, verify = verify}
-    elseif not self:start(cwd, verify) then
-        return {'error', '无法重新加载 MCP。'}
-    end
+    for _, workspace in pairs(self.workspaces) do workspace.stale = true end
+    self:ensure_workspace(cwd, verify)
     return self:catalog(cwd)
 end
 

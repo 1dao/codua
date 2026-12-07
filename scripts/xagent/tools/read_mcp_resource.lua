@@ -9,8 +9,8 @@
 local mcp_registry = require('xagent.mcp.registry')
 local xutils = require('xutils')
 
-local function find_connected(name)
-    for _, c in ipairs(mcp_registry.connected()) do
+local function find_connected(registry, name)
+    for _, c in ipairs(registry.connected()) do
         if c.name == name then return c end
     end
 end
@@ -31,15 +31,16 @@ return {
     is_read_only = function() return true end,
     is_concurrency_safe = function() return true end,
 
-    call = function(input)
+    call = function(input, ctx)
+        local registry = ctx and ctx.mcp_registry or mcp_registry
         if not input.server or input.server == '' or not input.uri or input.uri == '' then
             return { content = 'Error: server and uri are required', is_error = true }
         end
 
-        local c = find_connected(input.server)
+        local c = find_connected(registry, input.server)
         if not c then
             local avail = {}
-            for _, x in ipairs(mcp_registry.connected()) do avail[#avail + 1] = x.name end
+            for _, x in ipairs(registry.connected()) do avail[#avail + 1] = x.name end
             return { content = 'Error: MCP server "' .. input.server ..
                 '" not connected. Available: ' ..
                 (#avail > 0 and table.concat(avail, ', ') or '(none)'), is_error = true }

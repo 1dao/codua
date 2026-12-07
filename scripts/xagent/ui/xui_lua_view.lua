@@ -7,6 +7,7 @@ local source = require('xagent.ui.source_highlighter')
 
 local M = {}
 local View = {}
+local history_dot_interval_ms = 300
 View.__index = View
 local lua_ids = {composer = 'composer', model = 'model', title = 'title', status = 'status', reference = 'reference'}
 local native_ids = {composer = 'editor', model = 'models', title = 'heading', status = 'activity', reference = 'attach'}
@@ -68,7 +69,7 @@ local layout = {
 
 function View:refresh_history(items, reset_expansion)
     self.history_source = items
-    local rows, recent, lookup = {}, {}, {}
+    local rows, recent, lookup, running_labels = {}, {}, {}, {}
     local groups, by_path, visible = {}, {}, {}
     local query = self.history_query or ''
     for _, item in ipairs(items) do
@@ -78,6 +79,10 @@ function View:refresh_history(items, reset_expansion)
                 lookup[token] = item
                 local title = text.valid_utf8(tostring(item.title or '未命名会话')):gsub('[%z\r\n]', ' ')
                 local row = {id = token, label = item.pinned and '★ ' .. title or title}
+                if self.turns[token] then
+                    running_labels[row] = row.label
+                    row.label = row.label .. ' ' .. self.history_dots
+                elseif self.unread[token] then row.label = row.label .. ' ●' end
                 if self.native_layout then
                     local directory = tostring(item.cwd or '')
                     if pathutil.is_windows then directory = pathutil.normalize_windows_separators(directory) end
@@ -111,19 +116,44 @@ function View:refresh_history(items, reset_expansion)
     end
     self.history_items = lookup
     self.history_visible = visible
+    self.history_rows, self.history_running_labels = rows, running_labels
     if reset_expansion then assert(self.history:set_nodes(rows))
     else assert(self.history:refresh_nodes(rows)) end
 end
 
+function View:update_history(items, turns, unread)
+    self.turns, self.unread = turns, unread
+    if next(turns) then
+        if not self.history_animation_start then
+            self.history_animation_start, self.history_dots = xtimer.now_ms(), '.'
+        end
+    else
+        self.history_animation_start = nil
+    end
+    self:refresh_history(items)
+    self:sync_history_selection()
+end
+
+function View:animate_history()
+    if not self.history_animation_start or not next(self.history_running_labels) then return end
+    local ticks = (xtimer.now_ms() - self.history_animation_start) // history_dot_interval_ms
+    local dots = ('.'):rep(ticks % 3 + 1)
+    if dots == self.history_dots then return end
+    self.history_dots = dots
+    for row, title in pairs(self.history_running_labels) do row.label = title .. ' ' .. dots end
+    assert(self.history:refresh_nodes(self.history_rows))
+end
+
 function View:sync_history_selection()
     local item = self.history_items[self.token]
+    local can_edit = item and item.path ~= nil and not self.busy
     local selected = item and (not self.native_layout or self.history_visible[self.token]) and self.token or nil
     if self.history:get_selection() ~= selected then assert(self.history:set_selection(selected)) end
     if self.native_layout then
-        assert(self.window:find('actions'):set_enabled(item ~= nil and not self.busy))
+        assert(self.window:find('actions'):set_enabled(can_edit == true))
     end
     if not self.history_actions then return end
-    local enabled = item ~= nil and not self.busy
+    local enabled = can_edit == true
     if self.history_actions:is_enabled() ~= enabled then assert(self.history_actions:set_enabled(enabled)) end
     assert(self.window:set_text('pin', item and item.pinned and '取消置顶' or '置顶'))
 end
@@ -518,6 +548,7 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     local view = setmetatable({window = window, profiles = profiles, profile = 1, busy = false,
         session_token = session_token, token = 'new', self_test = self_test, workspace = xutils.cwd(),
         native_layout = native_theme ~= nil, ids = ids,
+        turns = {}, unread = {}, drafts = {},
         transcript_generation = 0, transcript_blocks = setmetatable({}, {__mode = 'k'})}, View)
     if not native_theme then
         assert(window:load_layout(assert(xutils.json_pack(layout))))
@@ -654,9 +685,13 @@ function View:step()
         elseif event.type == 'context_menu' and not self.native_layout then
             self:show_transcript_menu(event)
         elseif event.action == 'send' and self.busy then
-            self.cancel = true
-        elseif event.action == 'open' and self.busy then
-            self:sync_history_selection()
+            if not self.request then self.cancel = true end
+        elseif not self.request and (event.action == 'new' or event.action == 'open') then
+            local token = event.action == 'new' and 'new' or event.node_id
+            if token and (event.action == 'new' or self.history_items[token]) then
+                self.composer:focus()
+                self.request = {token, 'open', self.profile, ''}
+            end
         elseif self.native_layout and event.type == 'change' and event.id == 'search' then
             local was_expanded = self.history_search_expanded == true
             self.history_query = (event.text or ''):lower()
@@ -675,11 +710,6 @@ function View:step()
                     self:refresh_image_draft()
                 end
                 self.composer:focus()
-            elseif event.action == 'new' or event.action == 'open' then
-                if event.action == 'new' or not self.native_layout or self.history_items[event.node_id] then
-                    self.composer:focus()
-                    self.request = {event.node_id or 'new', 'open', self.profile, ''}
-                end
             elseif self.history_items[self.token] and (event.action == 'rename' or event.action == 'delete') then
                 self:show_history_prompt(event.action)
             elseif self.history_items[self.token] and event.action == 'pin' then
@@ -708,17 +738,14 @@ function View:step()
     if self.history_search_visible and (self.history_collapsed or not self.history_search:has_focus()) then
         self:show_history_search(false)
     end
+    self:animate_history()
     return true
 end
 
 function View:poll_request()
     local request = self.request
     self.request = nil
-    if request then
-        self.token = request[1]
-        self:sync_history_selection()
-        return table.unpack(request)
-    end
+    if request then return table.unpack(request) end
 end
 
 function View:take_cancel()
@@ -888,6 +915,28 @@ function View:receive(item, current, state, items)
     if items then self:refresh_history(items) end
     local previous_token = self.token
     self.token = state.resolved or self.token
+    local switching = self.token ~= previous_token or (self.token == 'new' and current ~= self.transcript_owner)
+    if state.clear_input or switching then
+        local draft
+        if state.clear_input then
+            self.drafts[previous_token], self.drafts[self.token] = nil, nil
+        else
+            if state.discard_draft then
+                self.drafts[previous_token] = nil
+            elseif previous_token ~= 'new' then
+                local value = assert(self.composer:get_text())
+                local has_images = self.images and #self.images > 0
+                self.drafts[previous_token] = (value ~= '' or has_images) and {value, self.images} or nil
+            end
+            draft = self.drafts[self.token]
+            self.drafts[self.token] = nil
+        end
+        assert(self.composer:set_text(draft and draft[1] or ''))
+        if self.images then
+            self.images = draft and draft[2] or {}
+            self:refresh_image_draft()
+        end
+    end
     if current and current.cwd and current.cwd ~= self.workspace then
         self.workspace = current.cwd
         if self.native_menu then
@@ -898,15 +947,7 @@ function View:receive(item, current, state, items)
     end
     if items or self.token ~= previous_token then self:sync_history_selection() end
     local streaming = state.kind == 'stream'
-    if (streaming or state.kind == 'sent') and not self.sent then
-        assert(self.composer:set_text(''))
-        if self.images and #self.images > 0 then
-            self.images = {}
-            self:refresh_image_draft()
-        end
-    end
     self:set_busy(streaming)
-    self.sent = streaming
     local ready = self.native_layout and '↑' or '发送'
     assert(self.window:set_text('send', streaming and '停止' or ready))
     assert(self.window:set_text(self.ids.title, text.valid_utf8(tostring(item.title or '新对话')):gsub('%z', ' ')))

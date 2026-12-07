@@ -24,6 +24,7 @@ end
 function M.run(content_blocks, ctx, on_event, should_stop)
     local function emit(ev) if on_event then on_event(ev) end end
     local results = {}
+    local lookup = ctx and ctx.tool_registry or registry
     local guard = ctx and ctx.tool_guard
     if guard then guard.begin() end
 
@@ -32,7 +33,7 @@ function M.run(content_blocks, ctx, on_event, should_stop)
             local input = block.input or {}
             emit({ type = 'tool_use', id = block.id, name = block.name, input = input })
 
-            local tool = registry.find(block.name)
+            local tool = lookup.find(block.name)
             local res
             local blocked = guard and guard.check(block.name)
             if should_stop and should_stop() then

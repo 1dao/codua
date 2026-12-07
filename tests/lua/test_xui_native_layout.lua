@@ -33,6 +33,12 @@ local history_id = 'other-project-session'
 local watch_id
 local log_record
 local startup_mcp, last_mcp_workspace
+local parallel_a = '保持后台运行的任务 A'
+local parallel_b = '新建并行任务 B'
+local parallel_jobs, parallel_token, parallel_workspace = {}, nil, nil
+local parallel_b_token
+local observed_dots = {}
+local workspaces = {}
 local oauth = require('xagent.auth.login')
 local accounts = {chatgpt = require('xagent.auth.chatgpt'), claude = require('xagent.auth.claude')}
 local login_pending, opened_browser
@@ -193,7 +199,8 @@ return {
             return 'alternate'
         end
 
-        require('xagent.mcp.bootstrap').bootstrap = function(cwd)
+        require('xagent.mcp.bootstrap').bootstrap = function(cwd, opts)
+            workspaces[cwd] = opts.connections
             if not startup_mcp then startup_mcp = cwd end
             last_mcp_workspace = cwd
             return {}
@@ -210,7 +217,9 @@ return {
                 return {stop_reason = 'error', usage = {}}
             end
             local content = opts.messages[#opts.messages].content
-            if calls == 0 then
+            if content == parallel_a or content == parallel_b then
+                parallel_jobs[content] = {thread = coroutine.running(), opts = opts}
+            elseif calls == 0 then
                 assert(content == prompt)
             elseif calls == 1 then
                 assert(#content == 1 and content[1].type == 'image')
@@ -338,6 +347,7 @@ return {
         send = {type = 'click', id = 'show_sidebar', action = 'chat.show_sidebar'}
     end,
     __update = function()
+        assert(xtimer.now_ms() - started < 12000, 'Native layout chat timed out in ' .. phase)
         app.__update()
         local status = assert(activity:get_text())
         if phase == 'sidebar_collapsed' then
@@ -826,10 +836,88 @@ return {
             phase = 'rate_limit_error'
         elseif phase == 'rate_limit_error' then
             assert(status == '模型请求失败。 HTTP 429: Requests rate limit exceeded for ***', status)
+            send = {type = 'click', action = 'chat.show_sidebar'}
+            phase = 'parallel_ready'
+        elseif phase == 'parallel_ready' then
+            send = {type = 'click', action = 'chat.chat_tab'}
+            phase = 'parallel_first_new'
+        elseif phase == 'parallel_first_new' then
+            parallel_workspace = assert(workspaces[utils.cwd() .. '/' .. history_workspace])
+            assert(window:set_edit_text('editor', parallel_a))
+            send = {type = 'click', action = 'chat.send'}
+            phase = 'parallel_a'
+        elseif phase == 'parallel_a' and status == '正在生成…' then
+            local token, title = window:find('history'):get_selection()
+            assert(token and (not parallel_token or token == parallel_token))
+            parallel_token = token
+            local dots = assert(title:match(' (%.+)$'))
+            local previous = observed_dots[#observed_dots]
+            if not previous and dots ~= '.' then return end
+            if dots ~= previous then
+                assert(dots == ({'.', '..', '...', '.'})[#observed_dots + 1])
+                observed_dots[#observed_dots + 1] = dots
+            end
+            if #observed_dots < 4 then return end
+            for _, item in ipairs(sessions.list(dir)) do
+                assert(utils.hex_encode('s' .. item.id):lower() ~= parallel_token)
+            end
+            assert(parallel_jobs[parallel_a].opts.ctx.mcp_registry == parallel_workspace)
+            send = {type = 'click', action = 'chat.chat_tab'}
+            phase = 'parallel_new'
+        elseif phase == 'parallel_new' then
+            assert(status == '' and window:find('send'):get_text() == '↑')
+            assert(window:find('history'):get_selection() == nil)
+            assert(not parallel_jobs[parallel_a].opts.should_stop())
+            send = {type = 'select', action = 'chat.history.open', node_id = parallel_token}
+            phase = 'parallel_reopened'
+        elseif phase == 'parallel_reopened' then
+            assert(status == '正在生成…' and window:find('send'):get_text() == '停止')
+            send = {type = 'click', action = 'chat.workspace.pick'}
+            phase = 'parallel_other_workspace'
+        elseif phase == 'parallel_other_workspace' then
+            assert(status == '' and window:find('workspace'):get_text() ~= 'other-project')
+            assert(window:set_edit_text('editor', parallel_b))
+            send = {type = 'click', action = 'chat.send'}
+            phase = 'parallel_b'
+        elseif phase == 'parallel_b' and status == '正在生成…' then
+            local a, b = parallel_jobs[parallel_a], parallel_jobs[parallel_b]
+            parallel_b_token = assert(window:find('history'):get_selection())
+            assert(parallel_b_token ~= parallel_token and b.opts.ctx.mcp_registry ~= parallel_workspace)
+            assert(coroutine.status(a.thread) == 'suspended' and coroutine.status(b.thread) == 'suspended')
+            assert(not a.opts.should_stop() and not b.opts.should_stop())
+            assert(coroutine.resume(a.thread))
+            assert(window:find('history'):get_selection() == parallel_b_token)
+            assert(activity:get_text() == '正在生成…' and window:find('send'):get_text() == '停止')
+            assert(window:find('history'):set_selection(parallel_token))
+            local _, label = window:find('history'):get_selection()
+            assert(label:match(' ●$'))
+            send = {type = 'click', action = 'chat.send'}
+            phase = 'parallel_stop_b'
+        elseif phase == 'parallel_stop_b' and status:find('正在停止', 1, true) then
+            local a, b = parallel_jobs[parallel_a], parallel_jobs[parallel_b]
+            assert(not a.opts.should_stop() and b.opts.should_stop())
+            assert(coroutine.resume(b.thread))
+            assert(activity:get_text() == '已停止。')
+            assert(window:set_edit_text('editor', 'B 的未发送草稿'))
+            send = {type = 'select', action = 'chat.history.open', node_id = parallel_token}
+            phase = 'parallel_read_a'
+        elseif phase == 'parallel_read_a' then
+            local token, label = window:find('history'):get_selection()
+            assert(token == parallel_token and not label:find('●', 1, true))
+            local persisted = {}
+            for _, item in ipairs(sessions.list(dir)) do
+                local saved = assert(sessions.load(item.path))
+                persisted[saved.transcript[#saved.transcript - 1].content] = saved.transcript[#saved.transcript].content
+            end
+            assert(persisted[parallel_a] == final and persisted[parallel_b] == partial)
+            assert(window:get_edit_text('editor') == '')
+            send = {type = 'select', action = 'chat.history.open', node_id = parallel_b_token}
+            phase = 'parallel_draft'
+        elseif phase == 'parallel_draft' then
+            assert(window:get_edit_text('editor') == 'B 的未发送草稿')
             print('XUI_NATIVE_LAYOUT_OFFLINE_CHAT_PASS')
             xthread.stop(0)
         end
-        assert(xtimer.now_ms() - started < 10000, 'Native layout chat timed out in ' .. phase)
     end,
     __uninit = function()
         if app then app.__uninit() end

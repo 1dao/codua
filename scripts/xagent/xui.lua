@@ -15,7 +15,7 @@ local rich_text = require('xagent.ui.xui_rich_text')
 local system_prompt = require('xagent.context.system_prompt')
 local xutils = require('xutils')
 
-local window, network_started, conversation, conversation_token, active_turn
+local window, network_started
 local stream_interval_ms = 150
 
 local function label(value, fallback)
@@ -171,134 +171,104 @@ local function preview_payload(token, item, loaded, state)
     return table.concat(lines)
 end
 
-local function update()
-    if not window then return end
-    oauth_login.tick()
-    assert(window.ui:step())
-    if window.ui:should_close() then
-        local ok = not window.test or window.ui:test_passed()
-        if window.test then print(ok and 'XUI_PREVIEW_READY' or 'xui closed before the self-test passed') end
-        xthread.stop(ok and 0 or 1)
-        return
-    end
-    assert(not window.test or xtimer.now_ms() < window.test_deadline, 'xui self-test timed out')
-    if active_turn then
-        if window.ui:take_cancel() then
-            conversation.cancelled = true
-            active_turn.status = '正在停止，等待当前模型请求结束…'
-            active_turn.dirty = true
-        end
-        if active_turn.dirty then
-            local now = xtimer.now_ms()
-            if now >= active_turn.next_publish then
-                active_turn.publish()
-                active_turn.next_publish, active_turn.dirty = now + stream_interval_ms, false
-            end
-        end
-        return
-    end
-    local request = window.pending_send or {window.ui:poll_request()}
-    local token, action, profile_index, prompt = table.unpack(request)
-    if not token then return end
-    local send_cancelled = window.pending_send and window.ui:take_cancel()
-    if action == 'send' and window.tools.connecting and not send_cancelled then
-        window.pending_send = request
-        return
-    end
-    window.pending_send = nil
-    local item = window.sessions[token] or {title = '新对话'}
-    if conversation_token ~= token or (token == 'new' and action == 'open') then
-        conversation_token = token
-        conversation = token == 'new' and session.new({cwd = window.cwd()})
-            or (item.path and session.load(item.path))
-    end
-    local current = conversation
-    local function reply(kind, status, history, resolved, partial)
-        if current and current.title then item.title = current.title end
-        local ok, err = window.reply(token, item, current, {
-            kind = kind, resolved = resolved, status = status, history = history, partial = partial,
-        })
-        if ok == false and (kind == 'stream' or window.ui:should_close()) then return end
-        if not ok then print(err or 'The xui window rejected a conversation update'); xthread.stop(1) end
-    end
-    if not current then reply('idle', '无法打开会话。'); return end
-    if send_cancelled then reply('idle', '已取消发送。'); return end
-    local function connect_workspace(cwd)
-        local selected = window.profiles[tonumber(profile_index) or 1]
-        window.tools:ensure_workspace(cwd, selected and selected.verify)
-    end
-    if action == 'workspace' then
-        local stat = xpath.is_absolute(prompt) and not prompt:find('[%z\1-\31\127]') and xutils.stat(prompt)
-        if not stat or stat.type ~= 'directory' then
-            reply('idle', '无法打开所选目录。')
-            return
-        end
-        window.default_cwd = prompt
-        conversation = session.new({cwd = prompt})
-        conversation_token, current = 'new', conversation
-        item = {title = '新对话'}
-        reply('idle', nil, nil, 'new')
-        connect_workspace(current.cwd)
-        return
-    end
-    if action == 'open' then
-        reply('idle')
-        connect_workspace(current.cwd)
-        return
-    end
-    if action == 'delete' then
-        if not item.path or not session.delete(item.path) then
-            reply('idle', '会话删除失败。')
-            return
-        end
-        conversation = session.new({cwd = current.cwd})
-        conversation_token, current = 'new', conversation
-        item = {title = '新对话'}
-        local data, sessions = history_payload(session.list(window.history_dir))
-        window.sessions = sessions
-        reply('idle', '会话已删除。', data, 'new')
-        return
-    end
-    if action == 'pin' or action == 'rename' then
-        local saved
-        if item.path and action == 'rename' and prompt:find('%S') then
-            local title = label(prompt, '未命名会话')
-            saved = session.rename(item.path, title)
-            if saved then current.title = title end
-        elseif item.path and action == 'pin' then
-            saved = session.set_history_flag(item.path, 'pinned', not item.pinned)
-            if saved then current.pinned = not item.pinned end
-        end
-        local data, sessions = history_payload(session.list(window.history_dir))
-        window.sessions = sessions
-        reply('idle', saved and '会话已更新。' or '会话更新失败。', data)
-        return
-    end
-    if action ~= 'send' or (type(prompt) == 'string' and not prompt:find('%S')) then reply('idle'); return end
+local function reload_history()
+    window.saved_items = session.list(window.history_dir)
+    local data, sessions = history_payload(window.saved_items)
+    window.sessions = sessions
+    return not window.parallel and data or nil
+end
 
-    local cfg = window.profiles[tonumber(profile_index)]
-    if not cfg or (not cfg.auth_type and (not cfg.api_key or cfg.api_key == '')) then
-        reply('idle', '请为所选模型配置凭据。')
-        return
+local function refresh_history()
+    if not window.parallel then return end
+    local items = {}
+    for token, entry in pairs(window.unsaved) do
+        if not window.sessions[token] then items[#items + 1] = entry.item end
     end
-    current.cancelled = nil
-    local turn = { partial = '', status = '正在思考…', next_publish = 0, dirty = true }
-    turn.publish = function() reply('stream', turn.status, nil, nil, turn.partial) end
-    active_turn = turn
+    table.sort(items, function(a, b) return a.id > b.id end)
+    table.move(window.saved_items, 1, #window.saved_items, #items + 1, items)
+    window.ui:update_history(items, window.turns, window.unread)
+end
+
+local function new_entry(cwd)
+    return {token = 'new', session = session.new({cwd = cwd}), item = {title = '新对话'}}
+end
+
+local function reply(entry, kind, status, options)
+    local state = options or {}
+    state.kind, state.status = kind, status
+    if entry.session and entry.session.title then entry.item.title = entry.session.title end
+    if window.parallel then state.resolved = entry.token end
+    local ok, err = window.reply(state.request_token or entry.token, entry.item, entry.session, state)
+    if ok == false and (kind == 'stream' or window.ui:should_close()) then return end
+    if not ok then print(err or 'The xui window rejected a conversation update'); xthread.stop(1) end
+end
+
+local function ensure_workspace(entry, profile)
+    return window.tools:ensure_workspace(entry.session.cwd, profile and profile.verify)
+end
+
+local function show_current(status)
+    local entry = window.current
+    if not entry then return end
+    local turn = window.turns[entry.token]
+    if turn then
+        reply(entry, 'stream', status or turn.status, {partial = turn.partial})
+        turn.next_publish, turn.dirty = xtimer.now_ms() + stream_interval_ms, false
+    else
+        reply(entry, 'idle', status or entry.status)
+    end
+end
+
+local function finish_turn(turn, ok, result)
+    local entry = turn.entry
+    local current = entry.session
+    local active_token = entry.token
+    window.turns[active_token] = nil
+    if window.closing then return end
+    local status
+    if current.cancelled then
+        -- Preserve the user message and any visible partial response on Stop.
+        current.messages = turn.original_messages
+        current.last_usage, current.usage_anchor_index = nil, nil
+        for i = #current.transcript, turn.original_transcript_count + 1, -1 do current.transcript[i] = nil end
+        if turn.partial ~= '' then
+            local partial = {role = 'assistant', content = text.valid_utf8(turn.partial)}
+            current.messages[#current.messages + 1] = partial
+            current.transcript[#current.transcript + 1] = partial
+        end
+        status = '已停止。'
+    elseif not ok or not result or result.stop_reason == 'error' then
+        status = request_error_status(turn.error or (not ok and result), turn.profile.api_key)
+    else status = '回复完成。' end
+
+    local resolved = current:save(window.history_dir) and session_token(current.id)
+    local history
+    if resolved then
+        window.unsaved[active_token] = nil
+        entry.token = resolved
+        history = reload_history()
+        entry.item = window.sessions[resolved] or entry.item
+    else
+        status = status .. ' 会话保存失败。'
+    end
+    entry.status = status
+    if window.current == entry then
+        reply(entry, 'sent', status, {history = history, resolved = resolved, request_token = turn.request_token})
+    elseif window.parallel then
+        window.unread[entry.token] = true
+    end
+    if window.parallel then refresh_history() end
+end
+
+local function run_turn(turn)
+    turn.started = true
     local co = coroutine.create(function()
-        local accepted = false
-        local original_messages, original_transcript_count
+        local current = turn.entry.session
         local ok, result = pcall(function()
-            current.cfg = cfg
-            local instructions
-            current.tools, instructions = window.tools:prepare(current.cwd, cfg.verify)
-            if current.cancelled then return end
-            current.system = system_prompt.build({cwd = current.cwd, mcp_instructions = instructions})
-            current.max_tokens = 4096
-            current:add_user(prompt, type(prompt) == 'table')
-            accepted = true
-            original_messages = table.move(current.messages, 1, #current.messages, 1, {})
-            original_transcript_count = #current.transcript
+            local workspace = turn.workspace
+            current.tools = workspace.registry.to_api_params()
+            current.tool_registry, current.mcp_registry = workspace.registry, workspace.connections
+            current.system = system_prompt.build({cwd = current.cwd, mcp_instructions = workspace.connections.instructions()})
             return current:run(function(event)
                 if current.cancelled then return end
                 if event.type == 'text' and type(event.text) == 'string' then
@@ -314,42 +284,155 @@ local function update()
                 turn.dirty = true
             end, true)
         end)
-        active_turn = nil
-        if window.closing then return end
-        window.ui:take_cancel()
-        local status
-        if current.cancelled then
-            -- The shared loop stops at a turn boundary. Keep only text visible before Stop.
-            if original_messages then
-                current.messages = original_messages
-                current.last_usage, current.usage_anchor_index = nil, nil
-                for i = #current.transcript, original_transcript_count + 1, -1 do current.transcript[i] = nil end
-                if turn.partial ~= '' then
-                    local partial = {role = 'assistant', content = text.valid_utf8(turn.partial)}
-                    current.messages[#current.messages + 1] = partial
-                    current.transcript[#current.transcript + 1] = partial
-                end
-            end
-            status = '已停止。'
-        elseif not ok or not result or result.stop_reason == 'error' then
-            status = request_error_status(turn.error or (not ok and result), cfg.api_key)
-        else status = '回复完成。' end
-
-        local resolved, data
-        if accepted then
-            if current:save(window.history_dir) then
-                resolved = session_token(current.id)
-                local sessions
-                data, sessions = history_payload(session.list(window.history_dir))
-                window.sessions = sessions
-                conversation_token = resolved
-            else
-                status = status .. ' 会话保存失败。'
-            end
-        end
-        reply(accepted and 'sent' or 'idle', status, data, resolved)
+        finish_turn(turn, ok, result)
     end)
     assert(coroutine.resume(co))
+end
+
+local function start_turn(entry, profile, prompt)
+    local current = entry.session
+    local request_token = entry.token
+    if window.parallel and entry.token == 'new' then
+        entry.token = session_token(current.id)
+        entry.item = {id = current.id, cwd = current.cwd, title = entry.item.title}
+        window.unsaved[entry.token] = entry
+    end
+    current.cfg, current.max_tokens, current.cancelled = profile, 4096, nil
+    current:add_user(prompt, type(prompt) == 'table')
+    if window.unsaved[entry.token] then
+        entry.item.title = current.title or label(type(prompt) == 'string' and prompt or '[图片]', entry.item.title)
+    end
+    local workspace = ensure_workspace(entry, profile)
+    local turn = {
+        entry = entry, profile = profile, workspace = workspace, request_token = request_token,
+        partial = '', status = workspace.connecting and '正在连接 MCP…' or '正在思考…',
+        original_messages = table.move(current.messages, 1, #current.messages, 1, {}),
+        original_transcript_count = #current.transcript,
+    }
+    window.turns[entry.token] = turn
+    window.unread[entry.token] = nil
+    reply(entry, 'stream', turn.status, {clear_input = true})
+    turn.next_publish = xtimer.now_ms() + stream_interval_ms
+    refresh_history()
+end
+
+local function find_entry(token)
+    local turn = window.turns[token]
+    if turn then return turn.entry end
+    if window.current and window.current.token == token then return window.current end
+    if window.unsaved[token] then return window.unsaved[token] end
+    if token == 'new' then return new_entry(window.cwd()) end
+    local item = window.sessions[token]
+    if item and item.path then
+        local ok, current = pcall(session.load, item.path)
+        if ok and current then return {token = token, item = item, session = current} end
+    end
+end
+
+local function handle_request(token, action, profile_index, prompt)
+    local profile = window.profiles[tonumber(profile_index)]
+    if action == 'workspace' then
+        local stat = xpath.is_absolute(prompt) and not prompt:find('[%z%c]') and xutils.stat(prompt)
+        if not stat or stat.type ~= 'directory' then
+            if window.parallel and window.current then show_current('无法打开所选目录。')
+            else reply(window.current or new_entry(window.cwd()), 'idle', '无法打开所选目录。') end
+            return
+        end
+        window.default_cwd = prompt
+        window.current = new_entry(prompt)
+        reply(window.current, 'idle', nil, {request_token = token, resolved = 'new'})
+        ensure_workspace(window.current, profile)
+        return
+    end
+
+    local entry = action == 'open' and token == 'new' and new_entry(window.cwd()) or find_entry(token)
+    if not entry then
+        local message = '无法打开会话。'
+        if window.parallel and window.current then show_current(message)
+        else reply({token = token, item = {title = '新对话'}}, 'idle', message) end
+        return
+    end
+    if action == 'open' then
+        window.current = entry
+        window.unread[token] = nil
+        show_current()
+        refresh_history()
+        ensure_workspace(entry, profile)
+        return
+    end
+
+    if window.turns[token] or (window.current and window.current.token ~= token) then return end
+    window.current = entry
+    local item, current = entry.item, entry.session
+    if action == 'delete' then
+        if not item.path or not session.delete(item.path) then
+            reply(entry, 'idle', '会话删除失败。')
+            return
+        end
+        window.unread[token] = nil
+        window.current = new_entry(current.cwd)
+        local history = reload_history()
+        reply(window.current, 'idle', '会话已删除。', {
+            request_token = token, resolved = 'new', history = history, discard_draft = true,
+        })
+        refresh_history()
+    elseif action == 'rename' or action == 'pin' then
+        local saved
+        if item.path and action == 'rename' and prompt:find('%S') then
+            local title = label(prompt, '未命名会话')
+            saved = session.rename(item.path, title)
+            if saved then current.title = title end
+        elseif item.path and action == 'pin' then
+            saved = session.set_history_flag(item.path, 'pinned', not item.pinned)
+            if saved then current.pinned = not item.pinned end
+        end
+        local history = reload_history()
+        entry.item = window.sessions[token] or item
+        reply(entry, 'idle', saved and '会话已更新。' or '会话更新失败。', {history = history})
+        refresh_history()
+    elseif action == 'send' and (type(prompt) ~= 'string' or prompt:find('%S')) then
+        if not profile or (not profile.auth_type and (not profile.api_key or profile.api_key == '')) then
+            reply(entry, 'idle', '请为所选模型配置凭据。')
+            return
+        end
+        start_turn(entry, profile, prompt)
+    else
+        reply(entry, 'idle')
+    end
+end
+
+local function update()
+    if not window then return end
+    oauth_login.tick()
+    assert(window.ui:step())
+    if window.ui:should_close() then
+        local ok = not window.test or window.ui:test_passed()
+        if window.test then print(ok and 'XUI_PREVIEW_READY' or 'xui closed before the self-test passed') end
+        xthread.stop(ok and 0 or 1)
+        return
+    end
+    assert(not window.test or xtimer.now_ms() < window.test_deadline, 'xui self-test timed out')
+    if window.ui:take_cancel() and window.current then
+        local turn = window.turns[window.current.token]
+        if turn then
+            turn.entry.session.cancelled = true
+            turn.status, turn.dirty = '正在停止，等待当前模型请求结束…', true
+        end
+    end
+    local token, action, profile, prompt = window.ui:poll_request()
+    if token then handle_request(token, action, profile, prompt) end
+
+    for _, turn in pairs(window.turns) do
+        if not turn.started and turn.entry.session.cancelled then
+            finish_turn(turn)
+        elseif not turn.started and not turn.workspace.connecting then
+            turn.status, turn.dirty = '正在思考…', true
+            run_turn(turn)
+        end
+    end
+    local visible = window.current and window.turns[window.current.token]
+    if visible and visible.dirty and xtimer.now_ms() >= visible.next_publish then show_current() end
+    window.tools:prune(window.cwd(), window.turns)
 end
 
 local function init()
@@ -372,9 +455,10 @@ local function init()
     local profiles = config.load_profiles()
     local items = session.list(dir)
     local data, sessions = history_payload(items, profiles)
-    window = { sessions = sessions, history_dir = dir, profiles = profiles, default_cwd = xutils.cwd() }
-    window.busy = function() return active_turn ~= nil end
-    window.cwd = function() return conversation and conversation.cwd or window.default_cwd end
+    window = {sessions = sessions, saved_items = items, history_dir = dir, profiles = profiles,
+        default_cwd = xutils.cwd(), parallel = use_lua, turns = {}, unsaved = {}, unread = {}}
+    window.busy = function() return next(window.turns) ~= nil end
+    window.cwd = function() return window.current and window.current.session.cwd or window.default_cwd end
     window.tools = require('xagent.ui.xui_tools').new()
     local test_mode = xutils.get_config('XUI_SELF_TEST')
     window.test = test_mode == '1' or test_mode == 'chat'
@@ -392,7 +476,7 @@ local function init()
             settings and function(fields) return settings.request(window, fields) end)
         window.ui = view
         window.reply = function(_, item, current, state)
-            return view:receive(item, current, state, state.history and session.list(dir))
+            return view:receive(item, current, state)
         end
         connect_startup_workspace()
         return
@@ -426,7 +510,9 @@ end
 local function uninit()
     if window then window.closing = true end
     oauth_login.cancel()
-    if conversation then conversation.cancelled = true end
+    if window then
+        for _, turn in pairs(window.turns) do turn.entry.session.cancelled = true end
+    end
     if window and window.ui then window.ui:close() end
     if window and window.tools then window.tools:shutdown()
     else process.shutdown() end
