@@ -205,6 +205,19 @@ spec.describe('markdown', function()
         spec.equal(rich.blocks('echo one | echo two')[1].table_columns, nil)
     end)
 
+    spec.it('preserves empty source lines inside highlighted multiline tokens', function()
+        local rich = require('xagent.ui.xui_rich_text')
+        local listing = 'example.lua (lines 1-3 of 3)\n1\t--[[ 中文\n2\t\n3\t]]'
+        local row = rich.tool_blocks(listing)[1]
+        spec.equal(row.label, '1       --[[ 中文\n2       \n3       ]]')
+        local highlighted = {}
+        for _, span in ipairs(row.syntax) do
+            spec.truthy(span.first <= span.last)
+            highlighted[#highlighted + 1] = row.label:sub(span.first, span.last)
+        end
+        spec.equal(table.concat(highlighted, '|'), '1|--[[ 中文|2|3|]]')
+    end)
+
     spec.it('renders Markdown tool output while leaving plain command output literal', function()
         local rich = require('xagent.ui.xui_rich_text')
         local rows = rich.tool_blocks('Fetched https://example.test/docs (HTTP 200, 42 bytes)\n\n'

@@ -63,8 +63,12 @@ local function highlight(out)
                     row.diff=token.kind
                     row.bg=source.diff_background(token.kind,M.code_bg)
                 end
-                row.syntax[#row.syntax + 1] = { first = math.max(1, token.first - offset),
-                    last = math.min(#row.text, token.last - offset), kind = token.kind }
+                local first = math.max(1, token.first - offset)
+                local last = math.min(#row.text, token.last - offset)
+                -- Multiline tokens can cross an empty line without coloring any bytes on it.
+                if first <= last then
+                    row.syntax[#row.syntax + 1] = { first = first, last = last, kind = token.kind }
+                end
                 j = j + 1
             end
             offset = offset + #row.text + 1

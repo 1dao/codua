@@ -66,6 +66,8 @@ return {
             opts.on_event({type = 'tool_result', id = 'docs', result = {content =
                 'Fetched https://example.test/docs (HTTP 200, 42 bytes)\n\n# 快速开始\n[文档](https://example.test/docs)'
                 .. '\n\n| 标题 | 文件 ID |\n| --- | --- |\n| 测试 | abc |'}})
+            opts.on_event({type = 'tool_result', id = 'source', result = {content =
+                'example.lua (lines 1-3 of 3)\n1\t--[[ 中文\n2\t\n3\t]]'}})
             return {stop_reason = 'end_turn', usage = {}}
         end
         local open = xui.open
@@ -200,6 +202,9 @@ return {
             local table_header = assert(find_row(function(row) return row.label == '标题\t文件 ID' end))
             assert(table_header.table_columns == 2 and table_header.background == '#EFF7F4')
             assert(find_row(function(row) return row.label == '测试\tabc' and row.table_columns == 2 end))
+            assert(find_row(function(row)
+                return row.kind == 'code' and row.label == '1       --[[ 中文\n2       \n3       ]]'
+            end))
             assert(native:find('history_actions'):is_enabled())
             assert(native:find('history'):get_selection())
             click('rename')
