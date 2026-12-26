@@ -71,6 +71,7 @@ spec.describe('WebFetch content quality', function()
         spec.truthy(not results[2].content:find('No successful'))
         web.checkpoint(state, calls, results)
         spec.contains(results[2].content, 'Avoid repeating')
+        spec.contains(results[2].content, 'report what remains unverified')
     end)
 
     spec.it('ignores script headings and keeps JS-only leads without fabricating URLs', function()

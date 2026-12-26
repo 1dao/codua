@@ -223,7 +223,8 @@ M.tool = {
         'https://www.lua.org/manual/5.4/manual.html#pdf-string.format); a long ' ..
         'page ends with the next `offset` to continue and, on the first read, a ' ..
         'table of sections with their offsets. Use prompt keywords to rank search snippets or locate ' ..
-        'a relevant window in long pages. offset=0 reads raw Markdown. Open original sources to verify snippets.',
+        'a relevant window in long pages. offset=0 reads raw Markdown. Open original sources to verify snippets. ' ..
+        'Avoid near-duplicate queries across engines. Reuse earlier results unless a new query targets a specific gap.',
     input_schema = {
         type = 'object',
         properties = {

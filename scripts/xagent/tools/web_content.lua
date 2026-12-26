@@ -206,7 +206,8 @@ function M.checkpoint(state, calls, results)
         hint = 'No successful non-search page read yet. Open promising originals if available. ' .. hint
     end
     if state.searches >= 3 then
-        hint = hint .. ' Avoid repeating searches. Try a targeted official source or report unresolved evidence.'
+        hint = hint .. ' Avoid repeating searches. If the evidence is sufficient, answer now. ' ..
+            'Otherwise follow a specific new lead or report what remains unverified.'
     end
     last_search.content = last_search.content .. '\n\n[Research check] ' .. hint
 end

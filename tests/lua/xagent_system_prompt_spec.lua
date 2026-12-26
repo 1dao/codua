@@ -27,6 +27,12 @@ spec.describe('system_prompt.build without hooks (desktop)', function()
         spec.contains(sys, 'When AskUserQuestion is available')
     end)
 
+    spec.it('guides follow-up searches and stopping when sources are exhausted', function()
+        spec.contains(sys, 'identify the missing fact')
+        spec.contains(sys, 'Stop once the requested scope is covered')
+        spec.contains(sys, 'state what you could not verify')
+    end)
+
     spec.it('orders rules, environment, project instructions', function()
         spec.truthy(pos(sys, 'When you have finished') < pos(sys, 'Environment:'), 'rules before environment')
         spec.truthy(pos(sys, 'Environment:') < pos(sys, 'Project instructions'), 'environment before instructions')
