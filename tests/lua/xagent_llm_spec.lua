@@ -435,6 +435,63 @@ spec.describe('proxy config', function()
     end)
 end)
 
+spec.describe('HTTP stream lifecycle', function()
+    local function simulate(cancel, silent)
+        local now, tick, wire, failure, closed = 0
+        local timer = {
+            inited = function() return true end,
+            add = function(_, fn)
+                tick = fn
+                return { del = function() tick = nil end }
+            end,
+        }
+        local env = setmetatable({
+            os = { time = function() return now end },
+            require = function(name)
+                if name == 'xtimer' then return timer end
+                return require(name)
+            end,
+            dofile = function()
+                return { request = function(_, cb)
+                    wire = cb
+                    return { close = function() closed = true; cb.on_done() end }
+                end }
+            end,
+        }, { __index = _G })
+        local common = assert(loadfile('scripts/xagent/llm/common.lua', 't', env))()
+        common.stream_message({
+            build_request = function() return { url = 'http://localhost/', headers = {}, body = '{}' } end,
+            new_decoder = function()
+                return { on_sse = function() end, finish = function() error('late finish') end }
+            end,
+        }, {}, { should_stop = function() return cancel end }, {
+            on_error = function(err) assert(not failure); failure = err end,
+        })
+        if not cancel then
+            now = 299
+            tick()
+            spec.truthy(not closed)
+            if silent then
+                now = 300
+            else
+                wire.on_sse('message', '{}')
+                now = 478
+                tick()
+                spec.truthy(not closed)
+                now = 479
+            end
+        end
+        tick()
+        wire.on_error('late close')
+        spec.truthy(closed)
+        spec.truthy(failure:find(cancel and 'cancelled' or
+            (silent and '300 seconds' or '180 seconds'), 1, true))
+    end
+    spec.it('interrupts a silent request without retry', function() simulate(true) end)
+    spec.it('waits 300 seconds for the first SSE event', function() simulate(false, true) end)
+    spec.it('expires idle streams from the last SSE event', function() simulate(false) end)
+end)
+
 return {
     __init = function()
         local failed = spec.finish()

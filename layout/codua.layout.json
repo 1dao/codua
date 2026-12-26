@@ -82,7 +82,7 @@
                               "text": "Enter 换行 · Ctrl+Enter 发送"}
                           ]
                         },
-                        {"type": "select", "id": "models", "width": 102, "height": 28, "items": ["未配置模型"], "selected": 1},
+                        {"type": "select", "id": "models", "width": 122, "height": 28, "items": ["未配置模型"], "selected": 1},
                         {"type": "button", "id": "send", "theme": "send", "width": 32, "radius": 9, "text": "↑", "on_click": "chat.send"}
                       ]
                     }

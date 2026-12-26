@@ -159,7 +159,18 @@ function M.stream_message(codec, cfg, params, cb)
         })
 
         local got_content = false
+        local timer = require('xtimer')
+        if not timer.inited() then timer.init(16) end
+        local conn, watchdog, finished
+        local last_data, timeout_seconds = os.time(), 300
+        local function finish()
+            if finished then return false end
+            finished = true
+            if watchdog then watchdog:del() end
+            return true
+        end
         local function retry_or_fail(msg, transient)
+            if not finish() then return end
             api_log.fail(rec, { error = msg })
             if transient and not got_content and n < max_retries then
                 attempt(n + 1)            -- immediate re-attempt (fresh connection)
@@ -175,27 +186,54 @@ function M.stream_message(codec, cfg, params, cb)
                 if cb.on_tool_use_start then cb.on_tool_use_start(id, name) end
             end,
             on_tool_input = cb.on_tool_input,
-            on_done = function(r) api_log.finish(rec, r); if cb.on_done then cb.on_done(r) end end,
+            on_done = function(r)
+                if not finish() then return end
+                api_log.finish(rec, r)
+                if cb.on_done then cb.on_done(r) end
+            end,
             -- decoder errors include the "connection closed before any data"
             -- case (got_any=false) and in-stream error events — both transient.
             on_error = function(m) retry_or_fail(m, true) end,
         }, cfg)
 
-        stream.request({
+        -- A stalled HTTP stream can stay connected indefinitely. Mark it
+        -- finished before close(), which can synchronously call on_done.
+        local function check_stream()
+            watchdog = nil
+            if finished then return end
+            local cancelled = params.should_stop and params.should_stop()
+            if not cancelled and os.time() - last_data < timeout_seconds then
+                watchdog = timer.add(500, check_stream, 1)
+                return
+            end
+            finish()
+            local msg = cancelled and 'cancelled' or
+                ('Model stream timed out after %d seconds without data'):format(timeout_seconds)
+            api_log.fail(rec, { error = msg })
+            if conn then conn:close(msg) end
+            if cb.on_error then cb.on_error(msg) end
+        end
+        conn = stream.request({
             url = req.url, method = 'POST', headers = req.headers, body = req.body,
             verify = cfg.verify, ca_file = cfg.ca_file, proxy = cfg.proxy,
         }, {
-            on_headers = function(status) api_log.set_status(rec, status) end,
-            on_body = function(chunk) api_log.append_raw(rec, chunk) end,
-            on_sse = function(event, data) decoder:on_sse(event, data) end,
-            on_done = function() decoder:finish() end,   -- close before the end marker
+            on_headers = function(status) if not finished then api_log.set_status(rec, status) end end,
+            on_body = function(chunk) if not finished then api_log.append_raw(rec, chunk) end end,
+            on_sse = function(event, data)
+                if finished then return end
+                last_data, timeout_seconds = os.time(), 180
+                decoder:on_sse(event, data)
+            end,
+            on_done = function() if not finished then decoder:finish() end end,
             on_error = function(err) retry_or_fail('connection error: ' .. tostring(err), true) end,
             on_http_error = function(status, body)
+                if finished then return end
                 local transient = (status == 429 or status >= 500)
                 api_log.set_status(rec, status)
                 retry_or_fail(M.format_http_error(status, body), transient)
             end,
         })
+        if not finished then watchdog = timer.add(500, check_stream, 1) end
     end
 
     attempt(0)

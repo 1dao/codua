@@ -69,7 +69,7 @@ local function chunk_pieces(s, n)
 end
 
 -- ── loopback server: respond once headers seen, stream the SSE in pieces ────
-local server, finished
+local server, finished, stall, received
 local function finish(ok, msg)
     if finished then return end
     finished = true
@@ -89,6 +89,7 @@ local function make_server()
         local buf = (bufs[conn] or '') .. data
         if not buf:find('\r\n\r\n', 1, true) then bufs[conn] = buf; return #data end
         bufs[conn] = nil
+        if stall then received = true; return #data end
         local body = buf:find('^POST [^ ]*/chat/completions') and OPENAI_SSE or SSE
         -- headers complete → emit a chunked SSE response in several writes
         conn:send_raw('HTTP/1.1 200 OK\r\n' ..
@@ -132,7 +133,29 @@ end
 local function run_case(i)
     local case = CASES[i]
     if not case then
-        return finish(true, 'anthropic + openai streams reassembled over real sockets')
+        stall = true
+        require('xtimer').add(5000, function() finish(false, 'cancel timed out') end, 1)
+        local co = coroutine.create(function()
+            local done
+            local result = require('xagent.core.loop').run({
+                cfg = { api_format = 'openai', api_key = 'unused', base_url = BASE, model = 'test' },
+                messages = {
+                    { role = 'user', content = 'fetch' },
+                    { role = 'assistant', content = {
+                        { type = 'tool_use', name = 'WebFetch', id = 'w', input = {url = 'http://example.invalid/'} },
+                    } },
+                    { role = 'user', content = {
+                        { type = 'tool_result', tool_use_id = 'w', is_error = true, content = 'host resolution failed' },
+                    } },
+                },
+                should_stop = function() return received end,
+                on_event = function(ev) if ev.type == 'done' then done = ev.stop_reason end end,
+            })
+            finish(done == 'cancelled' and result.stop_reason == done,
+                'anthropic + openai streams and cancellation after failed WebFetch')
+        end)
+        assert(coroutine.resume(co))
+        return
     end
     local streamed, tool_started = {}, nil
     case.codec.stream_message(

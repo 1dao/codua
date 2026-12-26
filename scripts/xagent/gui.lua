@@ -499,7 +499,12 @@ end
 
 local function run_and_save(sess, handler)
     local first_turn = sess:turn_count() == 1
-    sess:run(handler, true)
+    -- Catch failures after a yield too. The initial resume only sees startup errors.
+    local ran, err = xpcall(function() sess:run(handler, true) end, debug.traceback)
+    if not ran then
+        handler({ type = 'error', error = err })
+        return
+    end
     local ok, saved = pcall(function() return sess:save() end)
     if ok and saved and first_turn then S.history_items = session.list() end
 end

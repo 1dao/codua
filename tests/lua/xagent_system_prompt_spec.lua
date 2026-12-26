@@ -27,6 +27,12 @@ spec.describe('system_prompt.build without hooks (desktop)', function()
         spec.contains(sys, 'When AskUserQuestion is available')
     end)
 
+    spec.it('defaults web searches to Bing while preserving explicit requests', function()
+        spec.contains(sys, 'default to Bing via WebFetch')
+        spec.contains(sys, 'https://www.bing.com/search?q=')
+        spec.contains(sys, 'choice of search engine and fetch supplied URLs directly')
+    end)
+
     spec.it('orders rules, environment, project instructions', function()
         spec.truthy(pos(sys, 'When you have finished') < pos(sys, 'Environment:'), 'rules before environment')
         spec.truthy(pos(sys, 'Environment:') < pos(sys, 'Project instructions'), 'environment before instructions')

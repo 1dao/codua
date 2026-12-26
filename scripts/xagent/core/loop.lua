@@ -13,7 +13,7 @@ local tokens = require('xagent.context.tokens')
 
 local M = {}
 
-M.MAX_TURNS = 50
+M.MAX_TURNS = 500
 local DEFAULT_MAX_TOKENS = 4096
 
 -- Upper bound for the max_tokens auto-escalation (see the streaming loop in
@@ -117,6 +117,7 @@ function M.run(opts)
                 {
                     messages = messages,
                     continue_response = true,
+                    should_stop = opts.should_stop,
                     system = opts.system,
                     tools = opts.tools,
                     max_tokens = eff_max,
@@ -133,6 +134,11 @@ function M.run(opts)
         end
 
         if err then
+            if opts.should_stop and opts.should_stop() then
+                emit({ type = 'done', stop_reason = 'cancelled', usage = total })
+                return { stop_reason = 'cancelled', usage = total, turns = turn,
+                         last_usage = last_usage, usage_anchor_index = anchor }
+            end
             emit({ type = 'error', error = err })
             return { stop_reason = 'error', usage = total, turns = turn }
         end
