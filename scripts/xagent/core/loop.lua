@@ -75,6 +75,7 @@ end
 
 function M.run(opts)
     local messages = opts.messages
+    local web_state = {}
     local function emit(ev) if opts.on_event then opts.on_event(ev) end end
 
     -- Summed over every request this turn (input/output and the cache counters).
@@ -162,6 +163,7 @@ function M.run(opts)
 
         -- Run the requested tools and append their results as a user turn.
         local tool_results = tools_run.run(assistant.content, opts.ctx, opts.on_event, opts.should_stop)
+        require('xagent.tools.web_content').checkpoint(web_state, assistant.content, tool_results)
         messages[#messages + 1] = { role = 'user', content = tool_results }
     end
 

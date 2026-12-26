@@ -3,7 +3,8 @@
 -- converted by html_md, which also maps headings and anchors so the model can
 -- jump to `url#anchor` or page through with `offset` instead of getting the
 -- first 16KB of a large manual. MUST run inside the agent coroutine (await).
--- The `prompt` is advisory — the main model reads the returned text.
+-- Prompt ranking is local. Explicit offsets and anchors always take precedence.
+local web = require('xagent.tools.web_content')
 
 local async = dofile('scripts/core/share/xasync.lua')
 local text = dofile('scripts/core/share/xtext.lua')
@@ -40,7 +41,12 @@ local function cached_get(url)
         httpc.get(url, { timeout_ms = 20000, headers = { ['User-Agent'] = UA } },
             function(e, r) resolve(e, r) end)
     end)
-    if not err and (tonumber(resp.status) or 0) < 400 then
+    if err or not resp then return '[network_error] ' .. tostring(err or 'no response') end
+    local failure = web.failure(resp)
+    if failure then
+        return string.format('[%s] HTTP %s; no usable evidence. Try another source.', failure, resp.status)
+    end
+    if not html_md.meta_refresh(resp.body or '', url) then
         table.insert(cache, 1, { url = url, at = now, resp = resp })
         cache[CACHE_SIZE + 1] = nil
     end
@@ -52,12 +58,19 @@ end
 --   opts = { url, fragment, offset, status, content_type }
 function M.render(body, opts)
     body = body or ''
+    local explicit = opts.offset ~= nil and opts.offset ~= json_null
+    local auto = not explicit and (not opts.fragment or opts.fragment == '')
+    local engine = web.engine(opts.url)
     local ctype = (opts.content_type or ''):lower()
     local is_html = ctype:find('html', 1, true)
         or (ctype == '' and body:sub(1, 512):lower():find('<html', 1, true))
     local doc
     if is_html then
         body = html_md.to_utf8(body, html_md.charset(body, ctype))
+        if auto and engine then
+            local results = web.search(body, opts.url, opts.prompt)
+            if results then return text.valid_utf8(results) end
+        end
         doc = html_md.convert(body, opts.url)
     else
         local md = text.valid_utf8(body)
@@ -68,7 +81,8 @@ function M.render(body, opts)
 
     local start = 0
     local auto_start = 0      -- where a plain first read starts (<main> / <h1>)
-    local explicit = opts.offset ~= nil and opts.offset ~= json_null
+    if not md:find('%S') then return '[empty] No readable content: ' .. opts.url, true end
+    if engine then notes[1] = 'search page: unverified leads only; open primary sources' end
     if explicit then
         start = math.max(0, math.floor(tonumber(opts.offset) or 0))
     elseif opts.fragment and opts.fragment ~= '' then
@@ -92,7 +106,7 @@ function M.render(body, opts)
         -- Skip the site header before <main>; offset=0 still reads it.
         start = doc.main_offset
         auto_start = start
-        notes[#notes + 1] = string.format('starting at <main>; offset=0 for the %d chars before it',
+        notes[#notes + 1] = string.format('starting at <main>; offset=0 for the %d bytes before it',
             doc.main_offset)
     elseif is_html and not doc.main_offset then
         -- No <main> (cplusplus.com): a lone <h1> still marks where the
@@ -107,18 +121,25 @@ function M.render(body, opts)
         if h1 and h1.offset > 0 then
             start = h1.offset
             auto_start = start
-            notes[#notes + 1] = string.format('starting at the page <h1>; offset=0 for the %d chars before it',
+            notes[#notes + 1] = string.format('starting at the page <h1>; offset=0 for the %d bytes before it',
                 h1.offset)
         end
     end
 
+    if auto and #md - start > MAX_OUTPUT then
+        local focus = web.focus(md, opts.prompt, start, MAX_OUTPUT)
+        if focus then
+            start, auto_start = focus, focus
+            notes = {engine and 'unverified search leads' or 'prompt match', 'excerpt; offset=0 for page start'}
+        end
+    end
     local chunk, next_off, s = html_md.window(md, start, MAX_OUTPUT)
     local first_read = not explicit and (s == 0 or s == auto_start)
     local lines = {}
     lines[#lines + 1] = string.format('Fetched %s (HTTP %s, %d bytes)%s', opts.url,
         tostring(opts.status), #body, doc.title and (' — ' .. doc.title) or '')
     if next_off or s > 0 then
-        notes[#notes + 1] = string.format('chars %d-%d of %d', s, s + #chunk, #md)
+        notes[#notes + 1] = string.format('bytes %d-%d of %d', s, s + #chunk, #md)
     end
     if #notes > 0 then lines[#lines + 1] = '[' .. table.concat(notes, '; ') .. ']' end
     lines[#lines + 1] = ''
@@ -126,7 +147,7 @@ function M.render(body, opts)
     lines[#lines + 1] = (chunk:gsub('\n+$', ''))
     if next_off then
         lines[#lines + 1] = ''
-        lines[#lines + 1] = string.format('...[truncated: %d more chars; call WebFetch with offset=%d to continue]',
+        lines[#lines + 1] = string.format('...[truncated: %d more bytes; call WebFetch with offset=%d to continue]',
             #md - next_off, next_off)
     end
     -- On a first read that does not fit, or a missed anchor, list the sections
@@ -151,15 +172,15 @@ M.tool = {
         'in the url starts at that element (e.g. ' ..
         'https://www.lua.org/manual/5.4/manual.html#pdf-string.format); a long ' ..
         'page ends with the next `offset` to continue and, on the first read, a ' ..
-        'table of sections with their offsets. `prompt` describes what you are ' ..
-        'looking for.',
+        'table of sections with their offsets. Use prompt keywords to rank search snippets or locate ' ..
+        'a relevant window in long pages. offset=0 reads raw Markdown. Open original sources to verify snippets.',
     input_schema = {
         type = 'object',
         properties = {
             url = { type = 'string', description = 'The URL to fetch (http or https); may end in #anchor' },
             prompt = { type = 'string', description = 'What to look for in the page' },
             offset = { type = 'integer', minimum = 0, description =
-                'Character offset into the converted page to start reading at (from a ' ..
+                'UTF-8 byte offset into the converted page to start reading at (from a ' ..
                 'previous truncated result or its section list). Overrides #anchor.' },
         },
         required = { 'url' },
@@ -187,15 +208,21 @@ M.tool = {
             local target = ctype:find('html', 1, true) and html_md.meta_refresh(resp.body or '', fetch_url)
             if not target or not target:match('^https?://') or target == fetch_url then break end
             local e2, r2 = cached_get(target)
-            if e2 then break end
+            if e2 then return { content = 'Error fetching ' .. target .. ': ' .. e2, is_error = true } end
             fetch_url, resp = target, r2
         end
 
-        return { content = M.render(resp.body or '', {
-            url = fetch_url, fragment = fragment, offset = input.offset,
+        local content, failed = M.render(resp.body or '', {
+            url = fetch_url, fragment = fragment, offset = input.offset, prompt = input.prompt,
             status = resp.status,
             content_type = resp.headers and resp.headers['content-type'] or '',
-        }), is_error = (tonumber(resp.status) or 0) >= 400 }
+        })
+        if failed then
+            for i = #cache, 1, -1 do
+                if cache[i].url == fetch_url then table.remove(cache, i) end
+            end
+        end
+        return { content = content, is_error = failed or false }
     end,
 }
 

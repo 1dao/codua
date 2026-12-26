@@ -71,15 +71,18 @@ local function is_blocks(content) return type(content) == 'table' end
 -- Map tool_use_id -> tool name across the whole history (tool_result blocks
 -- only carry the id, but we gate micro-compaction on the producing tool).
 local function build_tool_name_map(messages)
-    local map = {}
+    local map, prompts = {}, {}
     for _, m in ipairs(messages) do
         if is_blocks(m.content) then
             for _, b in ipairs(m.content) do
                 if b.type == 'tool_use' and b.id then map[b.id] = b.name end
+                if b.name == 'WebFetch' and b.id and type(b.input) == 'table' then
+                    prompts[b.id] = b.input.prompt
+                end
             end
         end
     end
-    return map
+    return map, prompts
 end
 
 local function collect_tool_use_ids(message, set)
@@ -106,7 +109,8 @@ end
 
 -- ── micro-compaction ────────────────────────────────────────────────────────
 
-local function micro_compact_message(message, name_map, compacted_ids)
+local web_marker = '[WebFetch excerpt; re-open URL to verify]'
+local function micro_compact_message(message, name_map, compacted_ids, prompts)
     if not is_blocks(message.content) then return message end
     local changed = false
     local next_content = {}
@@ -116,10 +120,16 @@ local function micro_compact_message(message, name_map, compacted_ids)
             changed = true
         elseif b.type == 'tool_result' and type(b.content) == 'string'
                and COMPACTABLE_TOOLS[name_map[b.tool_use_id] or '']
-               and b.content ~= M.OLD_TOOL_RESULT_PLACEHOLDER then
+               and b.content ~= M.OLD_TOOL_RESULT_PLACEHOLDER
+               and not (name_map[b.tool_use_id] == 'WebFetch' and
+                   (#b.content <= 1600 or b.content:sub(1, #web_marker) == web_marker)) then
             local nb = {}
             for k, v in pairs(b) do nb[k] = v end
             nb.content = M.OLD_TOOL_RESULT_PLACEHOLDER
+            if name_map[b.tool_use_id] == 'WebFetch' then
+                nb.content = web_marker .. '\n' .. require('xagent.tools.web_content').excerpt(
+                    b.content, prompts[b.tool_use_id])
+            end
             next_content[#next_content + 1] = nb
             compacted_ids[#compacted_ids + 1] = b.tool_use_id
             changed = true
@@ -140,7 +150,7 @@ function M.micro_compact(messages)
     if #messages < MICROCOMPACT_MIN_MESSAGES then
         return { messages = messages, compacted_ids = {}, changed = false }
     end
-    local name_map = build_tool_name_map(messages)
+    local name_map, prompts = build_tool_name_map(messages)
     local compacted_ids = {}
     local out = {}
     local keep_from = #messages - MICROCOMPACT_KEEP_RECENT
@@ -149,7 +159,7 @@ function M.micro_compact(messages)
         if i > keep_from then
             out[i] = m
         else
-            local nm = micro_compact_message(m, name_map, compacted_ids)
+            local nm = micro_compact_message(m, name_map, compacted_ids, prompts)
             out[i] = nm
             if nm ~= m then changed = true end
         end

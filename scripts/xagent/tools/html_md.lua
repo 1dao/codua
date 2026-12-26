@@ -763,4 +763,10 @@ function M.toc(headings, budget)
     return cut .. '\n- ...'
 end
 
+M.decode_entities = decode_entities
+
+function M.attribute(tag, name)
+    return attr(tag, tag:lower(), name)
+end
+
 return M
