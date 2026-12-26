@@ -163,6 +163,56 @@ function M.render(body, opts)
     return text.valid_utf8(table.concat(lines, '\n'))
 end
 
+local function bing_fallback(url)
+    local engine = web.engine(url)
+    if engine ~= 'baidu.com' and engine ~= 'google.com' then return end
+    -- Copy only the encoded search term, never tracking parameters or the prompt.
+    local params = '&' .. (url:match('%?([^#]*)') or '')
+    local query = engine == 'google.com' and params:match('&q=([^&]+)')
+    if engine == 'baidu.com' then
+        query = params:match('&wd=([^&]+)') or params:match('&word=([^&]+)')
+    end
+    if query and not query:find('%c') then
+        return 'https://www.bing.com/search?q=' .. query
+    end
+end
+
+local function fetch_once(input)
+    local url = input.url
+    -- The fragment never goes over the wire; it picks the starting anchor.
+    local fetch_url, fragment = url:match('^([^#]*)#(.*)$')
+    fetch_url = fetch_url or url
+    local err, resp = cached_get(fetch_url)
+    if err then
+        return { content = 'Error fetching ' .. url .. ': ' .. tostring(err), is_error = true }
+    end
+    -- HTTP redirects are followed by the client; meta-refresh stubs are not.
+    for _ = 1, 3 do
+        local ctype = (resp.headers and resp.headers['content-type'] or ''):lower()
+        local target = ctype:find('html', 1, true) and html_md.meta_refresh(resp.body or '', fetch_url)
+        if not target or not target:match('^https?://') then break end
+        if bing_fallback(fetch_url) and (target == fetch_url or not web.engine(target)) then
+            return { content = '[redirect] Search redirected away from results.', is_error = true }
+        end
+        if target == fetch_url then break end
+        local e2, r2 = cached_get(target)
+        if e2 then return { content = 'Error fetching ' .. target .. ': ' .. e2, is_error = true } end
+        fetch_url, resp = target, r2
+    end
+
+    local content, failed = M.render(resp.body or '', {
+        url = fetch_url, fragment = fragment, offset = input.offset, prompt = input.prompt,
+        status = resp.status,
+        content_type = resp.headers and resp.headers['content-type'] or '',
+    })
+    if failed then
+        for i = #cache, 1, -1 do
+            if cache[i].url == fetch_url then table.remove(cache, i) end
+        end
+    end
+    return { content = content, is_error = failed or false }
+end
+
 M.tool = {
     name = 'WebFetch',
     strict = true,
@@ -193,36 +243,19 @@ M.tool = {
         if type(url) ~= 'string' or not url:match('^https?://') then
             return { content = 'Error: a http(s) url is required', is_error = true }
         end
-        -- The fragment never goes over the wire; it picks the starting anchor.
-        local fetch_url, fragment = url:match('^([^#]*)#(.*)$')
-        fetch_url = fetch_url or url
+        local result = fetch_once(input)
+        if not result.is_error then return result end
+        local fallback = bing_fallback(url)
+        if not fallback then return result end
 
-        local err, resp = cached_get(fetch_url)
-        if err then
-            return { content = 'Error fetching ' .. url .. ': ' .. tostring(err), is_error = true }
+        -- Offsets and anchors refer to the original page only.
+        local retry = fetch_once({ url = fallback, prompt = input.prompt })
+        if retry.is_error then
+            retry.content = result.content .. '\nBing fallback failed: ' .. retry.content
+        else
+            retry.content = retry.content .. '\n[WebFetch fallback: ' .. web.engine(url) .. ' failed; using Bing]'
         end
-        -- HTTP redirects are followed by the client; meta-refresh stubs are
-        -- not, so follow a few here, keeping the #fragment for the target.
-        for _ = 1, 3 do
-            local ctype = (resp.headers and resp.headers['content-type'] or ''):lower()
-            local target = ctype:find('html', 1, true) and html_md.meta_refresh(resp.body or '', fetch_url)
-            if not target or not target:match('^https?://') or target == fetch_url then break end
-            local e2, r2 = cached_get(target)
-            if e2 then return { content = 'Error fetching ' .. target .. ': ' .. e2, is_error = true } end
-            fetch_url, resp = target, r2
-        end
-
-        local content, failed = M.render(resp.body or '', {
-            url = fetch_url, fragment = fragment, offset = input.offset, prompt = input.prompt,
-            status = resp.status,
-            content_type = resp.headers and resp.headers['content-type'] or '',
-        })
-        if failed then
-            for i = #cache, 1, -1 do
-                if cache[i].url == fetch_url then table.remove(cache, i) end
-            end
-        end
-        return { content = content, is_error = failed or false }
+        return retry
     end,
 }
 

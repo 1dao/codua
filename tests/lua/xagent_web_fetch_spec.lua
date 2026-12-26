@@ -289,6 +289,60 @@ spec.describe('web_fetch.render', function()
     end)
 end)
 
+spec.describe('WebFetch search fallback', function()
+    local function run(url, first, second)
+        local calls = {}
+        local env = setmetatable({ dofile = function(path)
+            if not path:find('xhttp_client.lua', 1, true) then return dofile(path) end
+            return { get = function(target, _, cb)
+                calls[#calls + 1] = target
+                local body = ({first, second})[#calls]
+                if not body then return cb('offline') end
+                cb(nil, { status = 200, headers = { ['content-type'] = 'text/html' }, body = body })
+            end }
+        end }, { __index = _G })
+        local tool = assert(loadfile('scripts/xagent/tools/web_fetch.lua', 't', env))()
+        local result = coroutine.wrap(function() return tool.call({ url = url }) end)()
+        return result, calls
+    end
+    local page = '<h3><a href="https://example.org/">Lua</a></h3><p>Manual</p>'
+
+    spec.it('retries blocked Baidu and failed Google searches with only the encoded query', function()
+        for _, case in ipairs({
+            {'https://www.baidu.com/s?a=1&wd=C%2B%2B+Lua&token=x', '<title>百度安全验证</title>'},
+            {'https://www.google.com/search?q=C%2B%2B+Lua#abc', false},
+            {'https://baidu.com/s?word=C%2B%2B+Lua', '<meta http-equiv="refresh" content="0;url=http://www.baidu.com/">'},
+        }) do
+            local result, calls = run(case[1], case[2], page)
+            spec.equal(#calls, 2)
+            spec.equal(calls[2], 'https://www.bing.com/search?q=C%2B%2B+Lua')
+            spec.equal(result.is_error, false)
+            spec.contains(result.content, 'using Bing')
+            spec.contains(result.content, 'https://example.org/')
+        end
+    end)
+
+    spec.it('leaves successful searches and unrelated failures alone', function()
+        local result, calls = run('https://www.google.com/search?q=Lua', page)
+        spec.equal(result.is_error, false)
+        spec.equal(#calls, 1)
+        for _, url in ipairs({'https://baike.baidu.com/item/x?wd=x', 'https://www.bing.com/search?q=x',
+            'https://google.com/search?other=x', 'https://example.org/search?q=x'}) do
+            result, calls = run(url)
+            spec.equal(result.is_error, true)
+            spec.equal(#calls, 1)
+        end
+    end)
+
+    spec.it('stops after one retry and reports both failures', function()
+        local result, calls = run('https://baidu.com/s?wd=Lua', ' ')
+        spec.equal(#calls, 2)
+        spec.equal(result.is_error, true)
+        spec.contains(result.content, '[empty]')
+        spec.contains(result.content, 'Bing fallback failed')
+    end)
+end)
+
 return {
     __init = function()
         local failed = spec.finish()
