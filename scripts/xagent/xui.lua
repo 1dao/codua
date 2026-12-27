@@ -415,6 +415,7 @@ local function handle_request(token, action, profile_index, prompt)
         end
         window.unread[token] = nil
         window.cache_hits[current.id] = nil
+        require('xagent.llm.api_log').clear(current.id)
         window.current = new_entry(current.cwd)
         local history = reload_history()
         reply(window.current, 'idle', '会话已删除。', {

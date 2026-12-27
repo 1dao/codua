@@ -136,7 +136,14 @@ local function dispatch(fields, state)
     if fields[1] == 'tools' or fields[1]:match('^mcp%-') then
         return state.tools:request(fields, state)
     end
-    if fields[1] == 'logs' or fields[1]:match('^log%-') then return api_log.request(fields) end
+    if fields[1] == 'logs' or fields[1]:match('^log%-') then
+        local session = state.current and state.current.session
+        if not session or not session.id then
+            if fields[1] == 'logs' then return {'ok', 'ready'} end
+            return {'error', '未选择会话。'}
+        end
+        return api_log.request(fields, session.id)
+    end
     return models(fields, state)
 end
 

@@ -8,7 +8,8 @@ local M = {}
 local Menu = {}
 Menu.__index = Menu
 
-local pages = {'工作区文件', '模型设置', '工具与 MCP', 'API 请求记录', '外观设置'}
+local pages = {'工作区文件', '模型设置', '工具与 MCP', 'API 请求记录'}
+local main_menu = {pages[1], pages[2], pages[3], '外观设置'}
 local catalogs = {'models', 'tools', 'logs'}
 local themes = {{'dark', '深色'}, {'light', '浅色'}, {'classic', '经典浅色'}}
 
@@ -172,7 +173,7 @@ function Menu:show(page, refresh, catalog)
             end
             description = self.mcp_connecting and '正在连接 MCP…' or (has_server and '' or '暂无 MCP 服务器')
         else
-            description = #result == 2 and '本次运行暂无 API 请求' or
+            description = #result == 2 and '当前会话暂无 API 请求' or
                 (result[2] == 'pending' and '有请求进行中' or '选择请求查看详情')
             for i = 3, #result, 2 do add(result[i + 1], {'log-read', result[i]}, result[i]) end
         end
@@ -292,8 +293,8 @@ function Menu:handle(event)
     local action = event.action
     local window = self.window
     if action == 'chat.main_menu' then
-        local choice = window:popup_menu_at(pages, 'main_menu', 'right')
-        if choice == #pages then
+        local choice = window:popup_menu_at(main_menu, 'main_menu', 'right')
+        if choice == #main_menu then
             local items = {}
             for i, theme in ipairs(themes) do items[i] = {label = theme[2], checked = self.theme == theme[1]} end
             items[#items + 1] = {label = '编辑当前配色…'}

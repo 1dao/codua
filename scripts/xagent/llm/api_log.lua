@@ -12,7 +12,7 @@
 --   * the FULL request body and FULL response are kept so the detail's copy
 --     buttons can put the complete HTTP request / complete response on the
 --     clipboard.
--- Memory is bounded by MAX_ENTRIES (oldest dropped) plus a per-request byte cap
+-- Per-session memory is bounded by MAX_ENTRIES (oldest dropped) plus a per-request byte cap
 -- (REQ_MAX_BYTES) that only ever bites on a giant base64 image in the prompt;
 -- text requests and responses are stored in full.
 
@@ -27,7 +27,8 @@ local ANSWER_MAX_BYTES    = 2000000    -- safety cap on the stored full answer (
 local TOOL_INPUT_MAX      = 200000     -- per-tool-call input cap (Write content can be large)
 local RAW_MAX_BYTES       = 4000000    -- safety cap on the stored raw response body (~4MB)
 
-local entries = {}     -- list, oldest → newest
+local logs = {}  -- keyed by stable session ID across reloads
+-- Keep IDs unique so stale inspector actions cannot select another request.
 local seq = 0
 
 -- Truncate `s` to at most `max` bytes WITHOUT splitting a UTF-8 sequence.
@@ -93,7 +94,7 @@ local function summarize_answer(message)
     return table.concat(text_parts, ''), tools
 end
 
--- Begin a record at request time. `info` = { model, url, method, body, headers }.
+-- Begin a record at request time. `info` = { session_id, model, url, method, body, headers }.
 -- Returns the entry table; pass it back to M.finish / M.fail / M.set_status.
 function M.begin(info)
     info = info or {}
@@ -134,6 +135,9 @@ function M.begin(info)
         _raw          = {},
         raw_bytes     = 0,
     }
+    local key = info.session_id or false
+    local entries = logs[key] or {}
+    logs[key] = entries
     entries[#entries + 1] = rec
     while #entries > MAX_ENTRIES do table.remove(entries, 1) end
     return rec
@@ -203,9 +207,9 @@ end
 
 -- Newest-first snapshot is what the UI wants; return the raw list (oldest→newest)
 -- and let callers iterate in reverse so we don't copy on every frame.
-function M.list() return entries end
-function M.count() return #entries end
+function M.list(session_id) return logs[session_id or false] or {} end
+function M.count(session_id) return #M.list(session_id) end
 
-function M.clear() entries = {}; seq = 0 end
+function M.clear(session_id) logs[session_id or false] = nil end
 
 return M

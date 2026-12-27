@@ -163,6 +163,7 @@ function M.stream_message(codec, cfg, params, cb)
         -- Record this HTTP attempt (in-memory, for the GUI's "API 记录" panel).
         -- Each attempt is its own entry, so retried/dropped requests show up too.
         local rec = api_log.begin({
+            session_id = params.session_id,
             model = params.model or cfg.model, url = req.url, method = 'POST',
             body = req.body, headers = req.headers,
         })

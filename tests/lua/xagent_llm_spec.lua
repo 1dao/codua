@@ -208,6 +208,33 @@ spec.describe('anthropic reassembler', function()
     end)
 end)
 
+spec.describe('session API logs', function()
+    spec.it('isolates background completion, detail, copy and clear across switches', function()
+        local log = require('xagent.llm.api_log')
+        local settings = require('xagent.ui.xui_settings')
+        local state = {current = {session = {id = 'a'}}}
+        local function request(action, rec)
+            return settings.request(state, {action, rec and tostring(rec.seq)})
+        end
+        local a = log.begin({session_id = 'a', body = 'private'})
+        local b = log.begin({session_id = 'b'})
+        spec.equal(request('logs')[3], tostring(a.seq))
+        state.current.session = {id = 'b'}
+        log.finish(a, {})
+        spec.equal(request('logs')[2], 'pending')
+        for _, action in ipairs({'log-read', 'log-request', 'log-response'}) do
+            spec.equal(request(action, a)[1], 'error')
+        end
+        spec.equal(#request('log-clear'), 2)
+        log.fail(b, {})
+        spec.equal(log.count('b'), 0)
+        state.current.session = {id = 'a'}
+        spec.equal(request('logs')[2], 'ready')
+        spec.truthy(request('log-request', a)[2]:find('private'))
+        request('log-clear')
+    end)
+end)
+
 spec.describe('api_log redaction', function()
     spec.it('masks every provider auth header', function()
         local api_log = require('xagent.llm.api_log')

@@ -32,7 +32,7 @@ local mcp_file = dir .. '/mcp.json'
 local history_workspace = dir .. '/other-project'
 local history_id = 'other-project-session'
 local watch_id
-local log_record
+local log_record, log_session_id
 local startup_mcp, last_mcp_workspace
 local parallel_a = '保持后台运行的任务 A'
 local parallel_b = '新建并行任务 B'
@@ -291,6 +291,7 @@ return {
                 popup_menu_at = function(_, items, anchor, alignment)
                     local pick = assert(table.remove(menu_picks, 1))
                     assert(anchor == pick[1] and alignment == 'right' and #items == pick[2])
+                    if anchor == 'actions' and #items == 5 then assert(items[3] == 'API 请求记录') end
                     if pick[4] then assert(items[pick[4]].checked) end
                     return pick[3]
                 end,
@@ -312,6 +313,9 @@ return {
                 return table.remove(paste_queue, 1) or take_paste()
             end, image_texture, read_dropped_image, effective_theme
         end
+        local workspace = require('xagent.ui.workspace_directory')
+        workspace.load_last = utils.cwd
+        workspace.save_last = function() end
         app = dofile('scripts/xagent/xui.lua')
         local list_sessions = sessions.list
         sessions.list = function()
@@ -513,7 +517,7 @@ return {
         elseif phase == 'sessions_expanded' then
             local _, _, width = window:find('sidebar'):bounds()
             assert(width == sidebar_width and window:find('collapse_sidebar'):get_text() == '▾')
-            menu_picks = {{'main_menu', 5, 2}}
+            menu_picks = {{'main_menu', 4, 2}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'models'
         elseif phase == 'models' then
@@ -657,7 +661,7 @@ return {
             phase = 'oauth_done'
 
         elseif phase == 'oauth_done' then
-            menu_picks = {{'main_menu', 5, 3}}
+            menu_picks = {{'main_menu', 4, 3}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'mcp_catalog'
         elseif phase == 'mcp_catalog' then
@@ -688,7 +692,7 @@ return {
             local ix = window:find('inspector'):bounds()
             local x, _, width = window:find('conversation_content'):bounds()
             assert(x + width > ix)
-            menu_picks = {{'main_menu', 5, 5}, {'main_menu', 4, 1}}
+            menu_picks = {{'main_menu', 4, 4}, {'main_menu', 4, 1}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'theme'
         elseif phase == 'theme' then
@@ -696,12 +700,12 @@ return {
             assert(theme.control.outline == '#685260FF' and theme.tree.selected == '#564151FF')
             assert(theme.tree.text_selection == selection_color)
             assert(code_background == '#382D35')
-            menu_picks = {{'main_menu', 5, 5}, {'main_menu', 4, 4, 1}}
+            menu_picks = {{'main_menu', 4, 4}, {'main_menu', 4, 4, 1}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'palette'
         elseif phase == 'palette' then
             assert(palette_opened and window:get_theme().tree.text_selection == selection_color)
-            menu_picks = {{'actions', 4, 2}}
+            menu_picks = {{'actions', 5, 2}}
             send = {type = 'click', action = 'chat.actions'}
             phase = 'rename'
         elseif phase == 'rename' then
@@ -711,18 +715,25 @@ return {
             phase = 'pin'
         elseif phase == 'pin' then
             assert(sessions.list(dir)[1].title == '测试菜单重命名')
-            menu_picks = {{'actions', 4, 1}}
+            menu_picks = {{'actions', 5, 1}}
             send = {type = 'click', action = 'chat.actions'}
             phase = 'delete'
         elseif phase == 'delete' then
             assert(sessions.list(dir)[1].pinned)
-            menu_picks = {{'actions', 4, 4}, {'actions', 1, 1}}
+            menu_picks = {{'actions', 5, 5}, {'actions', 1, 1}}
             send = {type = 'click', action = 'chat.actions'}
+            local create = sessions.new
+            sessions.new = function(opts)
+                sessions.new = create
+                local fresh = create(opts)
+                log_session_id = fresh.id
+                return fresh
+            end
             phase = 'deleted'
         elseif phase == 'deleted' then
             assert(#sessions.list(dir) == 0 and #menu_picks == 0)
             fs.mkdirp(dir)
-            menu_picks = {{'main_menu', 5, 1}}
+            menu_picks = {{'main_menu', 4, 1}}
             send = {type = 'click', action = 'chat.main_menu'}
             phase = 'workspace'
         elseif phase == 'workspace' then
@@ -742,14 +753,15 @@ return {
             assert(os.remove(watch_file))
             phase = 'watch_removed'
         elseif phase == 'watch_removed' and not window:find('inspector_tree'):set_selection(watch_id) then
-            menu_picks = {{'main_menu', 5, 4}}
-            send = {type = 'click', action = 'chat.main_menu'}
+            assert(window:find('actions'):is_enabled())
+            menu_picks = {{'actions', 1, 1}}
+            send = {type = 'click', action = 'chat.actions'}
             phase = 'logs_empty'
         elseif phase == 'logs_empty' then
-            assert(window:find('inspector_description'):get_text() == '本次运行暂无 API 请求')
+            assert(window:find('inspector_description'):get_text() == '当前会话暂无 API 请求')
             assert(not window:find('inspector_action'):focus())
             assert(window:find('inspector_refresh'):focus())
-            log_record = api_log.begin({url = 'http://127.0.0.1:1/v1', model = 'offline', body = 'test-request'})
+            log_record = api_log.begin({session_id = assert(log_session_id), url = 'http://127.0.0.1:1/v1', model = 'offline', body = 'test-request'})
             phase = 'logs_pending'
         elseif phase == 'logs_pending' and window:find('inspector_tree'):set_selection(tostring(log_record.seq)) then
             assert(window:find('inspector_description'):get_text() == '有请求进行中')

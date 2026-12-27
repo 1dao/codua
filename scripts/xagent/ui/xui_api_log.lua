@@ -10,8 +10,8 @@ local function status(record)
     return '完成'
 end
 
-local function catalog()
-    local records = api_log.list()
+local function catalog(session_id)
+    local records = api_log.list(session_id)
     local fields = {'ok', 'ready'}
     for i = #records, 1, -1 do
         local rec = records[i]
@@ -70,11 +70,11 @@ local function summary(rec)
     return table.concat(lines, '\n')
 end
 
-function M.request(fields)
+function M.request(fields, session_id)
     local action, id = fields[1], tonumber(fields[2])
-    if action == 'logs' then return catalog() end
-    if action == 'log-clear' then api_log.clear(); return catalog() end
-    for _, rec in ipairs(api_log.list()) do
+    if action == 'logs' then return catalog(session_id) end
+    if action == 'log-clear' then api_log.clear(session_id); return catalog(session_id) end
+    for _, rec in ipairs(api_log.list(session_id)) do
         if rec.seq == id then
             if action == 'log-read' then
                 return {'ok', summary(rec), preview(request_text(rec)), preview(response_text(rec))}

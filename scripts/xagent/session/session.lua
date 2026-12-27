@@ -320,6 +320,7 @@ local function generate_title(session, prompt, answer)
         local content = 'User request:\n' .. title_excerpt(prompt)
             .. '\n\nAssistant reply:\n' .. title_excerpt(answer)
         local ok = pcall(provider.stream_message, session.cfg, {
+            session_id = session.id,
             should_stop = function() return not timeout or session.cancelled end,
             system = 'Write a short conversation title in the language of the user message. '
                 .. 'Summarize the main task using the request and reply below. '
@@ -354,7 +355,7 @@ function Session:run(on_event, auto_title)
     local done
     local query = memory.query(self.transcript)
     local base, role, routing_usage = require('xagent.context.roles').prepare(
-        self.system, self.cfg, query, self.active_role, function() return self.cancelled end, self.turn_role or self.role_override)
+        self.system, self.cfg, query, self.active_role, function() return self.cancelled end, self.turn_role or self.role_override, self.id)
     self.active_role = role
     local system = memory.prepare(base, self.cwd, query, self.cfg)
     -- Usage anchors describe the entire request, including its selected memory.
@@ -411,7 +412,7 @@ function Session:compact(focus, on_event)
     local compaction = require('xagent.context.compaction')
     local res = compaction.auto_compact_if_needed({
         -- Same system + tools as a turn, so the summary reuses the cached prefix.
-        messages = self.messages, cfg = self.cfg, system = self.request_system or self.system, tools = self.tools,
+        session_id = self.id, messages = self.messages, cfg = self.cfg, system = self.request_system or self.system, tools = self.tools,
         usage = self.last_usage, usage_anchor_index = self.usage_anchor_index,
         focus = focus, force = true,
         should_stop = function() return self.cancelled end,

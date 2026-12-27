@@ -83,7 +83,7 @@ local function matches(q, keys)
     end
 end
 
-local function simple_request(cfg, instruction, stop, limit)
+local function simple_request(cfg, instruction, stop, limit, session_id)
     local timer = require('xtimer')
     if not timer.inited() then timer.init(16) end
     local timeout, expired
@@ -95,6 +95,7 @@ local function simple_request(cfg, instruction, stop, limit)
         require('xagent.llm.provider').stream_message(cfg, {
             messages = {{role='user', content=instruction}},
             max_tokens = limit,
+            session_id = session_id,
             should_stop = function() return expired or (stop and stop()) end,
         }, {on_done=function(result) resolve(result) end, on_error=function() resolve(nil) end})
     end)
@@ -211,11 +212,11 @@ function M.command(session, rest)
         .. ' · /role auto 或 /role <id> · ' .. table.concat(ids, ', ')
 end
 
-function M.prepare(system, cfg, query, previous, stop, forced)
+function M.prepare(system, cfg, query, previous, stop, forced, session_id)
     local dir = M.directory()
     if not dir or not prompt.is_desktop(system) or (stop and stop()) then return system end
     local ok, role, usage = pcall(M.select, query, previous, dir,
-        function(instruction, limit) return simple_request(cfg, instruction, stop, limit) end, stop, forced)
+        function(instruction, limit) return simple_request(cfg, instruction, stop, limit, session_id) end, stop, forced)
     if not ok then return system, builtin.coding end
     return prompt.for_role(system, role), role, usage
 end

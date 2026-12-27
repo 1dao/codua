@@ -103,9 +103,9 @@ local function init()
         spec.equal(opts.messages[1].content, message.content)
         spec.equal(opts.messages[#opts.messages].content, '继续聊天测试')
         local api_log = require('xagent.llm.api_log')
-        local failed = api_log.begin({method = 'POST', url = 'http://127.0.0.1/test', model = 'fixture'})
+        local failed = api_log.begin({session_id = opts.session.id, method = 'POST', url = 'http://127.0.0.1/test', model = 'fixture'})
         api_log.fail(failed, {status = 429, error = 'fixture retry'})
-        local request = api_log.begin({method = 'POST', url = 'http://127.0.0.1/test', model = 'fixture',
+        local request = api_log.begin({session_id = opts.session.id, method = 'POST', url = 'http://127.0.0.1/test', model = 'fixture',
             headers = {Authorization = 'fixture-authorization'}, body = '{"prompt":"中文"}'})
         api_log.set_status(request, 200)
         api_log.append_raw(request, 'data: ' .. string.rep('x', 4000000))

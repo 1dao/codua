@@ -75,7 +75,7 @@ function M.stream(codec, cfg, params, cb)
         local payload = assert(common.json_encode(body))
         local headers = { Authorization = req.headers.Authorization, ['ChatGPT-Account-Id'] = cfg.account_id,
             ['OpenAI-Beta'] = 'responses_websockets=2026-02-06' }
-        local rec = api_log.begin({ model = model, url = req.url:gsub('^https:', 'wss:'),
+        local rec = api_log.begin({ session_id = params.session_id, model = model, url = req.url:gsub('^https:', 'wss:'),
             method = 'WebSocket', body = payload, headers = headers })
         local pending = { output = false }
         session.pending = pending

@@ -309,7 +309,7 @@ function M.summarize_messages(cfg, messages, focus, opts)
     if opts.system and opts.system ~= '' then
         local replay = opts.cached_messages or messages
         local summary = run_summary(cfg, {
-            should_stop = opts.should_stop,
+            session_id = opts.session_id, should_stop = opts.should_stop,
             system = opts.system,
             tools = opts.tools,
             messages = M.build_cached_summary_messages(replay, prompt),
@@ -320,7 +320,7 @@ function M.summarize_messages(cfg, messages, focus, opts)
     end
 
     return run_summary(cfg, {
-        should_stop = opts.should_stop,
+        session_id = opts.session_id, should_stop = opts.should_stop,
         system = prompt,
         messages = { { role = 'user', content = 'Conversation to summarize:\n' .. render_for_summary(messages) } },
         max_tokens = M.SUMMARY_MAX_TOKENS,
@@ -404,7 +404,7 @@ function M.auto_compact_if_needed(opts)
     -- it's compacting or it looks frozen.
     if opts.notify then opts.notify() end
     local summary, err = M.summarize_messages(cfg, working, opts.focus, {
-        should_stop = opts.should_stop,
+        session_id = opts.session_id, should_stop = opts.should_stop,
         system = opts.system, tools = opts.tools, cached_messages = messages,
     })
     if opts.should_stop and opts.should_stop() then

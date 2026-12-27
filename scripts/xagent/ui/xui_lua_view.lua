@@ -149,9 +149,6 @@ function View:sync_history_selection()
     local can_edit = item and item.path ~= nil and not self.busy
     local selected = item and (not self.native_layout or self.history_visible[self.token]) and self.token or nil
     if self.history:get_selection() ~= selected then assert(self.history:set_selection(selected)) end
-    if self.native_layout then
-        assert(self.window:find('actions'):set_enabled(can_edit == true))
-    end
     if not self.history_actions then return end
     local enabled = can_edit == true
     if self.history_actions:is_enabled() ~= enabled then assert(self.history_actions:set_enabled(enabled)) end
@@ -233,13 +230,18 @@ end
 
 function View:show_conversation_actions()
     local item = self.history_items[self.token]
-    if not item then return end
-    local choice = self.window:popup_menu_at({item.pinned and '取消置顶' or '置顶', '重命名', false, '删除'}, 'actions', 'right')
-    if choice == 1 then
+    local can_edit = item and item.path and not self.busy
+    local logs = 'API 请求记录'
+    local entries = can_edit and {item.pinned and '取消置顶' or '置顶', '重命名', logs, false, '删除'} or {logs}
+    local choice = self.window:popup_menu_at(entries, 'actions', 'right')
+    if not choice then return end
+    if entries[choice] == logs then
+        self.native_menu:show(4)
+    elseif choice == 1 then
         self.request = {self.token, 'pin', self.profile, ''}
     elseif choice == 2 then
         self:show_history_prompt('rename')
-    elseif choice == 4 and self.window:popup_menu_at({'确认删除'}, 'actions', 'right') == 1 then
+    elseif choice == 5 and self.window:popup_menu_at({'确认删除'}, 'actions', 'right') == 1 then
         self.request = {self.token, 'delete', self.profile, ''}
     end
 end
@@ -934,6 +936,9 @@ function View:receive(item, current, state, items)
     local previous_token = self.token
     self.token = state.resolved or self.token
     local switching = self.token ~= previous_token or (self.token == 'new' and current ~= self.transcript_owner)
+    if switching and self.native_menu and self.native_menu.page == 4 then
+        self.native_menu:show(4)
+    end
     if state.clear_input or switching then
         local draft
         if state.clear_input then

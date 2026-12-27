@@ -51,6 +51,7 @@ end
 -- emits a 'compact' event when anything changed.
 local function maybe_compact(opts, messages, emit, last_usage, anchor)
     local res = compaction.auto_compact_if_needed({
+        session_id = opts.session and opts.session.id,
         should_stop = opts.should_stop,
         messages = messages, cfg = opts.cfg, system = opts.system, tools = opts.tools,
         usage = last_usage, usage_anchor_index = anchor,
@@ -138,6 +139,7 @@ function M.run(opts)
             result, err = stream_turn(
                 opts.cfg,
                 {
+                    session_id = session.id,
                     messages = outgoing,
                     continue_response = outgoing == messages,
                     should_stop = opts.should_stop,

@@ -1204,7 +1204,10 @@ local function do_rename(it)
 end
 
 local function do_delete(it)
-    session.delete(it.path)
+    if session.delete(it.path) then
+        api_log.clear(it.id)
+        if S.apilog_session == it.id then S.apilog_session = nil end
+    end
     S.confirm_delete = nil
     refresh_history()
 end
@@ -2854,14 +2857,19 @@ local function draw_files_sidebar(x0, H, tab)
 end
 
 local function draw_apilog_sidebar(x0, H)
+    local session_id = T().sess.id
+    if S.apilog_session ~= session_id then
+        S.apilog_session, S.apilog_scroll = session_id, 0
+        S.apilog_selected, S.log_detail, S.log_detail_for = nil, nil, nil
+    end
     raygui.label(x0 + 10, TOP + 6, SIDEBAR_W - 90, 22, 'API 请求记录')
     if surface.icon_button(raygui, x0 + SIDEBAR_W - 40, TOP + 4, 32, 26, 'delete', S.sidebar_bg, text_col()) then
-        api_log.clear(); S.apilog_selected = nil
+        api_log.clear(session_id); S.apilog_selected = nil
         S.log_detail = nil; S.log_detail_for = nil
     end
     raygui.label(x0 + 10, TOP + 34, SIDEBAR_W - 20, 20, '点击条目查看 请求/返回 详情（重启清空）')
 
-    local recs = api_log.list()
+    local recs = api_log.list(session_id)
     local n = #recs
     local list_top = TOP + 60
     local view_h = H - list_top - 8
