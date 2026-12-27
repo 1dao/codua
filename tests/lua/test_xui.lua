@@ -83,6 +83,7 @@ local function init()
         end
         return profiles
     end
+    dofile('tests/lua/xui_offline.lua')
     require('xagent.core.loop').run = function(opts)
         spec.equal(opts.cfg.model, 'second')
         local tools = {}

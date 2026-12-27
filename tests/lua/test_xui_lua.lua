@@ -50,6 +50,7 @@ return {
             }
         end
         require('xagent.mcp.bootstrap').bootstrap = function() return {} end
+        dofile('tests/lua/xui_offline.lua')
         require('xagent.core.loop').run = function(opts)
             assert(opts.cfg.model == 'offline')
             assert(not native:find('model'):is_enabled())

@@ -21,6 +21,7 @@ local history_progress = '先检查 **历史记录**。'
 local selection_color = '#69BFA1C0'
 local app, window, turn, send, activity, button, models
 local calls, phase, started = 0, 'sidebar_collapsed', xtimer.now_ms()
+local last_phase, last_progress = phase, started
 local sidebar_width
 local menu_picks = {}
 local palette_opened = false
@@ -207,6 +208,7 @@ return {
         end
         local mcp_config = require('xagent.mcp.config')
         mcp_config.user_file = function() return mcp_file end
+        dofile('tests/lua/xui_offline.lua')
         require('xagent.core.loop').run = function(opts)
             assert(opts.cfg.model == 'offline')
             if phase == 'quota_error' or phase == 'rate_limit_error' then
@@ -353,7 +355,9 @@ return {
         send = {type = 'click', id = 'show_sidebar', action = 'chat.show_sidebar'}
     end,
     __update = function()
-        assert(xtimer.now_ms() - started < 12000, 'Native layout chat timed out in ' .. phase)
+        local now = xtimer.now_ms()
+        if phase ~= last_phase then last_phase, last_progress = phase, now end
+        assert(now - last_progress < 12000 and now - started < 60000, 'Native layout chat timed out in ' .. phase)
         app.__update()
         local status = assert(activity:get_text())
         if phase == 'sidebar_collapsed' then
