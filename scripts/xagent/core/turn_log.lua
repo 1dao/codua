@@ -6,6 +6,8 @@ local function classify(err)
     local msg = tostring(err):lower()
     local status = msg:match('http%s*(%d%d%d)')
     if status then return 'http_' .. status end
+    local provider_status = msg:match('%((5%d%d)%)%s*$')
+    if provider_status then return 'provider_' .. provider_status end
     if msg:find('timeout') or msg:find('timed out') then return 'timeout' end
     if msg:find('connection') then return 'connection' end
     if msg:find('eof') then return 'eof' end

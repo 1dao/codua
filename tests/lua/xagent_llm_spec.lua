@@ -464,7 +464,11 @@ spec.describe('HTTP stream lifecycle', function()
             new_decoder = function(cb)
                 if replay then
                     return {
-                        on_sse = function() cb.on_text('partial'); cb.on_tool_use_start('id', 'Bash') end,
+                        on_sse = function()
+                            cb.on_text('partial')
+                            cb.on_tool_use_start('id', 'Bash')
+                            if replay.err then cb.on_error(replay.err) end
+                        end,
                         finish = function() cb.on_error('stream ended before the response completed') end,
                     }
                 end
@@ -522,6 +526,16 @@ spec.describe('HTTP stream lifecycle', function()
         spec.equal(simulate(true, false, nil, replay), 'connection error: reset')
         spec.equal(simulate(false, false, nil, {}), 'connection error: reset')
         spec.equal(count, 2)
+    end)
+    spec.it('replays partial output on provider 500 but not client errors', function()
+        local resets = 0
+        local replay = { err = 'Internal server error. Please retry your request. (500)',
+            reset = function() resets = resets + 1 end }
+        spec.equal(simulate(false, false, nil, replay), 'connection error: retry failed')
+        spec.equal(simulate(true, false, nil, replay), replay.err)
+        replay.err = 'Invalid request (400)'
+        spec.equal(simulate(false, false, nil, replay), replay.err)
+        spec.equal(resets, 1)
     end)
     spec.it('distinguishes a dropped socket from a non-streaming response', function()
         local dropped = simulate(false, false, function() end)

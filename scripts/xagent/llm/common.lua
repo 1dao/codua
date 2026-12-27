@@ -187,8 +187,10 @@ function M.stream_message(codec, cfg, params, cb)
                 end
             end
             api_log.fail(rec, { error = msg })
+            -- MiniMax can report a server error inside an otherwise valid SSE stream.
             local interrupted = type(msg) == 'string' and
-                (msg:match('^connection error:') or msg:find('stream ended before', 1, true))
+                (msg:match('^connection error:') or msg:find('stream ended before', 1, true)
+                    or msg:match('%(5%d%d%)%s*$') or msg:match('^HTTP 5%d%d:'))
             if transient and n < max_retries and (not got_content or (interrupted and cb.on_stream_retry))
                 and not (params.should_stop and params.should_stop()) then
                 if cb.on_stream_retry then cb.on_stream_retry(n + 1, got_content, msg) end
