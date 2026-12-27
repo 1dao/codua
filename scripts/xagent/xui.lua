@@ -83,7 +83,7 @@ local function history_payload(items, profiles)
     return table.concat(lines), by_token
 end
 
-local roles = {user = '你', assistant = '助手', tool = '工具', system = '系统'}
+local roles = {user = '你', assistant = '助手', tool = '工具', system = '系统', error = '错误'}
 local markdown_previews = setmetatable({}, {__mode = 'k'})
 
 local function escape_preview(value)

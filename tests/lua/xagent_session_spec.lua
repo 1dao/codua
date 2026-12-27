@@ -9,6 +9,40 @@ local project_md = require('xagent.context.project_md')
 local fs = dofile('scripts/core/share/xfs.lua')
 
 spec.describe('session persistence', function()
+    spec.it('archives a sanitized retry failure only in the visible transcript', function()
+        local provider = require('xagent.llm.provider')
+        local original = provider.stream_message
+        local s = session.new({cfg = {}, system = 'offline', title = 'fixture'}):add_user('test')
+        provider.stream_message = function(_, _, cb)
+            cb.on_stream_retry(1, false, 'HTTP 429')
+            cb.on_stream_retry(2, false, 'HTTP 429')
+            cb.on_error('HTTP 429 private-response')
+        end
+        local notice
+        local log = require('xagent.core.turn_log')
+        local write = log.write
+        log.write = function() end
+        local ok, err = coroutine.resume(coroutine.create(function()
+            s:run(function(event)
+                if event.type == 'error' then notice = event.notice end
+            end)
+        end))
+        log.write, provider.stream_message = write, original
+        assert(ok, err)
+        spec.equal(notice, '模型请求失败（HTTP 429）。已重试 2 次。本次回答未完成，请稍后重试。')
+        local path = assert(s:save('.'))
+        local loaded = session.load(path, {cfg = {}})
+        os.remove(path)
+        loaded:add_user('continue')
+        for _, item in ipairs({loaded, loaded:fork(1), loaded:without_last_turn()}) do
+            spec.equal(item.transcript[2].role, 'error')
+            spec.equal(item.transcript[2].content, notice)
+            for _, message in ipairs(item.messages) do
+                spec.truthy(message.role ~= 'error')
+            end
+        end
+    end)
+
     spec.it('round-trips messages with tool_use/tool_result through JSON', function()
         local s = session.new({ cfg = { model = 'mdl' }, cwd = '/work' })
         s:add_user('hello')

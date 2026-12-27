@@ -172,6 +172,15 @@ local function clone(value)
     return assert(xutils.json_unpack(assert(xutils.json_pack(value))))
 end
 
+-- Display-only failures must stay out of reconstructed model context.
+local function context_messages(transcript)
+    local messages = {}
+    for _, message in ipairs(transcript) do
+        if message.role ~= 'error' then messages[#messages + 1] = message end
+    end
+    return clone(messages)
+end
+
 function Session:turn_count()
     local count = 0
     for _, message in ipairs(self.transcript) do
@@ -203,7 +212,7 @@ function Session:fork(turn)
         local _, last = turn_bounds(self, turn)
         child.transcript = {}
         for i = 1, last do child.transcript[i] = clone(self.transcript[i]) end
-        child.messages = clone(child.transcript)
+        child.messages = context_messages(child.transcript)
         strip_image_blocks(child.messages)
     end
     child.skill_id = self.skill_id
@@ -241,7 +250,7 @@ function Session:without_turn(turn)
     end
     -- Rebuild from the durable transcript so a compacted summary cannot retain
     -- deleted turns. Tool calls and their results remain in the same retained turn.
-    candidate.messages = clone(candidate.transcript)
+    candidate.messages = context_messages(candidate.transcript)
     strip_image_blocks(candidate.messages)
     if turn == 1 then candidate.title = nil; candidate:ensure_title() end
     return candidate
@@ -343,6 +352,16 @@ local function generate_title(session, prompt, answer)
     return title
 end
 
+local function failure_notice(event)
+    -- Never archive raw provider responses, which may contain credentials.
+    local detail = tostring(event.error):lower()
+    local code = detail:match('http%s*(%d%d%d)')
+    local reason = code and ('（HTTP ' .. code .. '）') or ''
+    if detail:find('timeout') or detail:find('timed out') then reason = '（超时）' end
+    local retry = (event.retries or 0) > 0 and ('已重试 %d 次。'):format(event.retries) or ''
+    return '模型请求失败' .. reason .. '。' .. retry .. '本次回答未完成，请稍后重试。'
+end
+
 -- Run one assistant turn over the accumulated history. loop.run appends the
 -- assistant message (and any tool_result turns) to self.messages in place, and
 -- may compact the history when it nears the context window. The usage anchor is
@@ -376,7 +395,10 @@ function Session:run(on_event, auto_title)
             mcp_registry = self.mcp_registry },
         max_tokens = self.max_tokens,
         on_event = function(event)
-            if event.type == 'assistant' then
+            if event.type == 'error' then
+                event.notice = failure_notice(event)
+                self.transcript[#self.transcript + 1] = {role = 'error', content = event.notice}
+            elseif event.type == 'assistant' then
                 self.transcript[#self.transcript + 1] = archive_message(event.message)
             elseif event.type == 'tool_result' then
                 self.transcript[#self.transcript + 1] = archive_message({ role = 'user', content = {

@@ -487,7 +487,10 @@ local function on_event(tab, ev)
             tab.last_usage = ev.usage
         end
     elseif ev.type == 'error' then
-        flush_tail(tab); clear_thinking(tab); add(tab, 'error', 'ERROR: ' .. tostring(ev.error)); tab.busy = false; tab.status = 'error'
+        flush_tail(tab); clear_thinking(tab)
+        add(tab, 'error', ev.notice or ('ERROR: ' .. tostring(ev.error)))
+        tab.busy = false
+        tab.status = '模型请求失败'
     end
 end
 
@@ -861,7 +864,9 @@ local function rebuild_entries(messages)
     local entries = {}
     local function push(role, text) entries[#entries + 1] = { role = role, text = text or '' } end
     for _, m in ipairs(messages or {}) do
-        if m.role == 'user' then
+        if m.role == 'error' then
+            push('error', m.content)
+        elseif m.role == 'user' then
             if type(m.content) == 'string' then
                 push('user', m.content)
             elseif type(m.content) == 'table' then

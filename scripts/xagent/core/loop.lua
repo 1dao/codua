@@ -131,10 +131,11 @@ function M.run(opts)
         -- so the re-stream doesn't duplicate it.
         local eff_max = opts.max_tokens or DEFAULT_MAX_TOKENS
         local ceiling = math.max(eff_max, opts.max_tokens_ceiling or M.MAX_TOKENS_CEILING)
-        local result, err
+        local result, err, retries
         local outgoing = session.vision_disabled and images.text_only(messages) or messages
         while true do
             local streamed = false
+            retries = 0
             turn_log.write(session, turn, 'request')
             result, err = stream_turn(
                 opts.cfg,
@@ -150,6 +151,7 @@ function M.run(opts)
                 function(delta) streamed = true; emit({ type = 'text', text = delta }) end,
                 function(id, name) streamed = true; emit({ type = 'tool_use_start', id = id, name = name }) end,
                 function(attempt, partial, failure)
+                    retries = attempt
                     turn_log.write(session, turn, partial and 'partial_retry' or 'retry', attempt, failure)
                     streamed = false
                     emit({ type = 'stream_retry', attempt = attempt })
@@ -179,7 +181,7 @@ function M.run(opts)
                 return { stop_reason = 'cancelled', usage = total, turns = turn,
                          last_usage = last_usage, usage_anchor_index = anchor }
             end
-            emit({ type = 'error', error = err })
+            emit({ type = 'error', error = err, retries = retries })
             return { stop_reason = 'error', usage = total, turns = turn }
         end
 

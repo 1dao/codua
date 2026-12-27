@@ -769,7 +769,7 @@ function View:take_cancel()
     return cancel
 end
 
-local roles = { assistant = 'codua', system = '系统' }
+local roles = { assistant = 'codua', system = '系统', error = '错误' }
 
 local palettes = {
     light = {accent = '#126F64', command = '#007A84', output = '#617478', code = '#EEF3F2',
@@ -780,7 +780,8 @@ local palettes = {
 
 local function append_message(rows, key, role, blocks, palette, images)
     if roles[role] then
-        rows[#rows + 1] = {id = key .. ':role', label = roles[role], foreground = palette.accent}
+        local color = role == 'error' and (palette == palettes.dark and '#FF9999' or '#B42318') or palette.accent
+        rows[#rows + 1] = {id = key .. ':role', label = roles[role], foreground = color}
     end
     for index, block in ipairs(blocks) do
         local code = block.kind == 'code'
