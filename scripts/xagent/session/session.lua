@@ -414,6 +414,7 @@ function Session:compact(focus, on_event)
         messages = self.messages, cfg = self.cfg, system = self.request_system or self.system, tools = self.tools,
         usage = self.last_usage, usage_anchor_index = self.usage_anchor_index,
         focus = focus, force = true,
+        should_stop = function() return self.cancelled end,
     })
     if res.did_compact or res.did_micro then
         compaction.replace_in_place(self.messages, res.messages)

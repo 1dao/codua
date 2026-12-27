@@ -51,6 +51,7 @@ end
 -- emits a 'compact' event when anything changed.
 local function maybe_compact(opts, messages, emit, last_usage, anchor)
     local res = compaction.auto_compact_if_needed({
+        should_stop = opts.should_stop,
         messages = messages, cfg = opts.cfg, system = opts.system, tools = opts.tools,
         usage = last_usage, usage_anchor_index = anchor,
         notify = function() emit({ type = 'compact_start' }) end,
@@ -61,7 +62,7 @@ local function maybe_compact(opts, messages, emit, last_usage, anchor)
                summary = res.summary, kept_tail = res.kept_tail, estimated = res.estimated })
         if res.did_compact then return true end   -- history reshaped: anchor is now stale
     end
-    return false
+    return false, res.error == 'cancelled'
 end
 
 -- Emit the current context-budget snapshot (drives the GUI meter).
@@ -102,15 +103,18 @@ function M.run(opts)
         -- Cancellation point: checked at the turn boundary, where the history is
         -- in a clean state (any tool_use already has its paired tool_result), so
         -- a cancelled session can be saved and resumed without a dangling pair.
-        if opts.should_stop and opts.should_stop() then
+        local cancelled = opts.should_stop and opts.should_stop()
+        if not cancelled then
+            local compacted
+            compacted, cancelled = maybe_compact(opts, messages, emit, last_usage, anchor)
+            if compacted then last_usage, anchor = nil, nil end
+        end
+        -- Compaction can yield for a full model round-trip.
+        if cancelled then
             emit({ type = 'done', stop_reason = 'cancelled', usage = total })
             return { stop_reason = 'cancelled',
                      usage = total,
                      last_usage = last_usage, usage_anchor_index = anchor, turns = turn }
-        end
-
-        if maybe_compact(opts, messages, emit, last_usage, anchor) then
-            last_usage, anchor = nil, nil   -- post-compaction: re-estimate from scratch
         end
 
         -- Stream the turn, escalating max_tokens if the model gets cut off

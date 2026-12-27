@@ -78,6 +78,7 @@ local function finish(ok, msg)
     xthread.stop(ok and 0 or 1)
 end
 
+local stop_summary
 local function make_server()
     local bufs = setmetatable({}, { __mode = 'k' })
     local h = {}
@@ -89,7 +90,11 @@ local function make_server()
         local buf = (bufs[conn] or '') .. data
         if not buf:find('\r\n\r\n', 1, true) then bufs[conn] = buf; return #data end
         bufs[conn] = nil
-        if stall then received = true; return #data end
+        if stall then
+            received = true
+            if stop_summary then require('xtimer').add(1, stop_summary, 1) end
+            return #data
+        end
         local body = buf:find('^POST [^ ]*/chat/completions') and OPENAI_SSE or SSE
         -- headers complete → emit a chunked SSE response in several writes
         conn:send_raw('HTTP/1.1 200 OK\r\n' ..
@@ -151,8 +156,23 @@ local function run_case(i)
                 should_stop = function() return received end,
                 on_event = function(ev) if ev.type == 'done' then done = ev.stop_reason end end,
             })
-            finish(done == 'cancelled' and result.stop_reason == done,
-                'anthropic + openai streams and cancellation after failed WebFetch')
+            assert(done == 'cancelled' and result.stop_reason == done)
+
+            -- Stall before the first main request, then emulate one XUI Stop.
+            local stopped, compacting, returned = false, false, false
+            stop_summary = function()
+                stopped = true
+                require('xagent.llm.common').cancel_stopped()
+                finish(returned and compacting, 'streaming, WebFetch cancellation and immediate summary cancellation')
+            end
+            local summary = require('xagent.core.loop').run({
+                cfg = {api_format = 'openai', api_key = 'unused', base_url = BASE, model = 'test', context_window = 256},
+                system = 'fixture',
+                messages = {{role = 'user', content = ('word '):rep(1000)}},
+                should_stop = function() return stopped end,
+                on_event = function(ev) if ev.type == 'compact_start' then compacting = true end end,
+            })
+            returned = summary.stop_reason == 'cancelled'
         end)
         assert(coroutine.resume(co))
         return

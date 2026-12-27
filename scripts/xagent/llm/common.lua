@@ -15,6 +15,16 @@ local api_log = require('xagent.llm.api_log')
 
 local M = {}
 
+local pending = {}
+function M.cancel_stopped()
+    -- Closing a stream may synchronously resume its owner and change pending.
+    local stopped = {}
+    for abort, should_stop in pairs(pending) do
+        if should_stop() then stopped[#stopped + 1] = abort end
+    end
+    for _, abort in ipairs(stopped) do abort('cancelled') end
+end
+
 -- ── canonical request JSON ─────────────────────────────────────────────────
 -- json_pack emits object keys in Lua hash order, and LuaJIT seeds its string
 -- hash per process: the same tools schema or history block serializes with a
@@ -161,11 +171,12 @@ function M.stream_message(codec, cfg, params, cb)
         local close_reason, events = nil, 0
         local timer = require('xtimer')
         if not timer.inited() then timer.init(16) end
-        local conn, watchdog, finished
+        local conn, watchdog, finished, abort
         local last_data, timeout_seconds = os.time(), 300
         local function finish()
             if finished then return false end
             finished = true
+            if abort then pending[abort] = nil end
             if watchdog then watchdog:del() end
             return true
         end
@@ -219,6 +230,12 @@ function M.stream_message(codec, cfg, params, cb)
 
         -- A stalled HTTP stream can stay connected indefinitely. Mark it
         -- finished before close(), which can synchronously call on_done.
+        abort = function(msg)
+            if not finish() then return end
+            api_log.fail(rec, { error = msg })
+            if conn then conn:close(msg) end
+            if cb.on_error then cb.on_error(msg) end
+        end
         local poll_ms = params.should_stop and 50 or 500
         local function check_stream()
             watchdog = nil
@@ -228,12 +245,8 @@ function M.stream_message(codec, cfg, params, cb)
                 watchdog = timer.add(poll_ms, check_stream, 1)
                 return
             end
-            finish()
-            local msg = cancelled and 'cancelled' or
-                ('Model stream timed out after %d seconds without data'):format(timeout_seconds)
-            api_log.fail(rec, { error = msg })
-            if conn then conn:close(msg) end
-            if cb.on_error then cb.on_error(msg) end
+            abort(cancelled and 'cancelled' or
+                ('Model stream timed out after %d seconds without data'):format(timeout_seconds))
         end
         conn = stream.request({
             url = req.url, method = 'POST', headers = req.headers, body = req.body,
@@ -260,7 +273,10 @@ function M.stream_message(codec, cfg, params, cb)
                 retry_or_fail(M.format_http_error(status, body), transient)
             end,
         })
-        if not finished then watchdog = timer.add(poll_ms, check_stream, 1) end
+        if not finished then
+            watchdog = timer.add(poll_ms, check_stream, 1)
+            pending[abort] = params.should_stop
+        end
     end
 
     attempt(0)

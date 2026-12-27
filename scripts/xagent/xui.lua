@@ -458,6 +458,7 @@ local function update()
             turn_log.write(turn.entry.session, 0, 'cancel_requested', 'user_stop')
             turn.entry.session.cancelled = true
             turn.status, turn.dirty = '正在停止，等待当前模型请求结束…', true
+            require('xagent.llm.common').cancel_stopped()
         end
     end
     local token, action, profile, prompt = window.ui:poll_request()
