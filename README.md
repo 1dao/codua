@@ -182,3 +182,9 @@ From the root of the `main` checkout, run the HTTP/SSE loopback test with the xn
 ```sh
 ./bin/xnet tests/lua/test_loopback.lua
 ```
+
+## Local cross-project memory
+
+On the first request of a session, Codua records the workspace and initialized direct submodules in `~/.xagent/memory/catalog.json` using local paths and Git origin identifiers. Matching paths may be sent to the model when a repository name or URL is mentioned. Matches grant no filesystem permissions. Set `CODUA_CATALOG=0` to disable catalog reads and writes.
+
+Use `MemorySearch` for repositories and lessons and `MemoryRead` for a full global reference. Explicitly shared references use `MemoryWrite` with `scope=global`, `type=reference` and a stable `key`. Reusing a key updates it. Use `MemoryForget` to delete a reference by key. Set `CODUA_SHARE_LESSONS=1` to prompt the model to save verified technical findings before finishing a task. This is off by default. The catalog does not copy transcripts.

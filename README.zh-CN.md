@@ -182,3 +182,9 @@ Lua 入口从当前分支的 `tmp/webview/` 启动生成的宿主，并读取当
 ```sh
 ./bin/xnet tests/lua/test_loopback.lua
 ```
+
+## 本机跨项目记忆
+
+会话首次发起请求时，Codua 将当前仓库和已初始化的直接子模块的路径及 Git origin 标识登记到用户目录下的 `~/.xagent/memory/catalog.json`。提到仓库名或 Git 地址时，匹配的本地路径会随请求发给模型。登记不授予跨目录读写权限。设置环境变量 `CODUA_CATALOG=0` 可关闭这份目录的读写和检索。
+
+用 `MemorySearch` 搜索仓库和经验，用 `MemoryRead` 按键读取完整全局经验。明确要求跨项目保存时，`MemoryWrite` 使用 `scope=global`、`type=reference` 和稳定的 `key`，同键更新。可要求 `MemoryForget` 删除指定经验。设置 `CODUA_SHARE_LESSONS=1` 后，系统会提示模型在完成技术任务前提炼已验证的经验。默认关闭，不复制会话记录。

@@ -16,7 +16,7 @@ return {
         'Use for non-obvious project knowledge, not for ' ..
         'things already in the code or this conversation. For explicit user preferences or corrections, ' ..
         'set type=user or feedback and supply a stable key: this replaces the previous value for that key. ' ..
-        'Default scope is project; use global ONLY when the user explicitly requests all projects/global scope. ' ..
+        'Default scope is project. Use global only for explicit global requests or host-enabled automatic technical references. ' ..
         'Add topic aliases (including Chinese/English synonyms where useful) so future related tasks retrieve the preference. ' ..
         'Do not infer a replacement from an ambiguous complaint; clarify the desired behavior first.',
     input_schema = {
@@ -27,7 +27,7 @@ return {
             type = { type = 'string', enum = {'user', 'feedback', 'project', 'reference'}, description = 'user/feedback: explicit persistent preference or correction; project/reference: inferred project experience' },
             content = { type = 'string', description = 'The memory body' },
             key = { type = 'string', description = 'Required for user/feedback: stable semantic key, e.g. commit_message.languages. Reuse the existing key when correcting a rule.' },
-            scope = { type = 'string', enum = {'project', 'global'}, description = 'Defaults to project. Global preferences apply to all projects only when explicitly requested.' },
+            scope = { type = 'string', enum = {'project', 'global'}, description = 'Defaults to project. Global references require type=reference and a stable key. Share only by explicit request or when automatic sharing is enabled by the host. Never include secrets or private conversation text.' },
             topics = { type = 'array', items = {type='string'}, description = 'Preference trigger aliases, e.g. ["提交日志", "生成日志", "commit message"].' },
         },
         required = { 'name', 'content' },
@@ -49,8 +49,13 @@ return {
             if not file then return {content='Error writing preference: '..tostring(status),is_error=true} end
             return {content='Preference '..status..' ('..(input.scope or 'project')..', key='..input.key..') in '..file}
         end
+        if input.scope == 'global' and input.type == 'reference' then
+            local ok, err = require('xagent.context.catalog').update(input.key, input.name, input.content)
+            if not ok then return {is_error=true, content='Error saving reference: ' .. tostring(err)} end
+            return {content='Saved global reference ' .. input.key}
+        end
         if input.scope == 'global' then
-            return {content='Error: global scope requires type=user or feedback for an explicit user preference',is_error=true}
+            return {content='Error: global scope requires user, feedback or keyed reference',is_error=true}
         end
         local file = path.resolve(project_md.memory_path('.'), ctx and ctx.cwd)
         fs.mkdirp(file:match('^(.*)[/\\][^/\\]+$'))

@@ -198,16 +198,26 @@ function M.query(messages)
 end
 
 function M.prepare(system, cwd, query, cfg)
+    pcall(require('xagent.context.catalog').register, cwd)
+    if os.getenv('CODUA_CATALOG') ~= '0' and os.getenv('CODUA_SHARE_LESSONS') == '1' then
+        system = (system or '') .. '\nThe user enabled automatic cross-project lessons. Before finishing a verified technical task, ' ..
+            'summarize any reusable finding and its verification in MemoryWrite (scope=global, type=reference, stable key). ' ..
+            'Skip routine tasks, private details, secrets, transcripts and guesses. Respect requests not to save.'
+    end
     cfg = cfg or {}
     local window = tokens.get_effective_context_window_size(cfg.model, cfg.context_window)
     local budget = math.min(MAX_CONTEXT_BYTES, math.floor(window * 0.08))
     local preferred, preference_context = pcall(M.retrieve_preferences, cwd, query, {max_bytes=budget})
     if not preferred then preference_context = nil end
     local remaining = budget - (preference_context and (#preference_context + 2) or 0)
+    local found, shared = pcall(require('xagent.context.catalog').search, query or '', math.min(2048, remaining))
+    if not found then shared = nil end
+    if shared then remaining = remaining - #shared - 2 end
     local ok, context = pcall(M.retrieve, cwd, query, { max_bytes = remaining })
     -- Memory retrieval is optional; missing/unreadable notes must not fail a task.
     local parts = {system or ''}
     if preference_context then parts[#parts + 1] = preference_context end
+    if shared then parts[#parts + 1] = shared end
     if ok and context then parts[#parts + 1] = context end
     return #parts > 1 and table.concat(parts, '\n\n') or system
 end
