@@ -104,6 +104,34 @@ spec.describe('WebFetch research rounds', function()
         spec.contains(message, 'js_required')
     end)
 
+    spec.it('reads percent-encoded article data once and merges image links', function()
+        local opts = {url='https://example.org/story', content_type='text/html', status=200}
+        local raw = [[{"data":{"title":"Report","content":"<p>A+B</p><img src='/one.png'>","imageList":["/one.png",{"url":"/two.png?q=a%2Bb"},"javascript:bad"]}}]]
+        local encoded = raw:gsub('.', function(c) return ('%%%02X'):format(c:byte()) end)
+        local body = '<noscript>Enable JavaScript</noscript><script id="RENDER_DATA" type="application/json">'
+            .. encoded .. '</script>'
+        spec.truthy(not web.failure({status=200, body=body}))
+        local out = fetch.render(body, opts)
+        spec.contains(out, 'A+B')
+        spec.contains(out, 'Report')
+        spec.contains(out, 'https://example.org/two.png?q=a%2Bb')
+        spec.equal(select(2, out:gsub('one%.png', '')), 1)
+        spec.truthy(not out:find('javascript:bad', 1, true))
+        spec.truthy(not fetch.render(body .. '<article>Visible</article>', opts):find('A+B', 1, true))
+    end)
+
+    spec.it('skips malformed or unrelated scripts and reads nested page data', function()
+        local opts = {url='https://example.org/story', content_type='text/html', status=200}
+        local body = [[<script type="application/json">{bad}</script>
+            <script type="application/json">{"user":{"content":"hidden","title":"private"}}</script>
+            <script>window.data={"articleBody":"ignore"}</script>]]
+        spec.contains(fetch.render(body, opts), 'js_required')
+        local out = fetch.render(body .. [[<script type="application/json" id="__NEXT_DATA__">
+            {"props":{"pageProps":{"article":{"title":"Title","content":"<p>Nested text</p>"}}}}</script>]], opts)
+        spec.contains(out, 'Nested text')
+        spec.truthy(not out:find('hidden'))
+    end)
+
     spec.it('filters repeated leads across engines without losing new snippets or paging parameters', function()
         local state = research.new()
         local first = row('https://EXAMPLE.org/a?utm_source=x&amp;page=1', 'alpha')
@@ -292,6 +320,33 @@ spec.describe('WebFetch content quality', function()
         spec.contains(out, 'school.edu')
         spec.contains(out, '本科率 2025')
         spec.truthy(#out < 500 and not compact.micro_compact(reduced.messages).changed)
+    end)
+end)
+
+spec.describe('Anonymous web sessions', function()
+    local sessions = require('xagent.tools.web_session')
+    local base = 'https://news.example.org/reports/item'
+    spec.it('confines even parent-domain cookies to the exact origin and path', function()
+        local jar = sessions.new()
+        jar:store(base, 'a=1; Domain=.example.org; Secure')
+        jar:store(base, 'invalid=2; Domain=other.org')
+        jar:store(base, 'bad=3\r\nHeader: value')
+        spec.equal(jar:header(base), 'a=1')
+        for _, url in ipairs({'https://news.example.org/reports2', 'https://cdn.example.org/reports/item',
+            'https://news.example.org:8443/reports/item', 'http://news.example.org/reports/item'}) do
+            spec.truthy(not jar:header(url))
+        end
+        jar:store('http://example.org/', 'x=1; Secure')
+        spec.truthy(not jar:header('http://example.org/'))
+    end)
+    spec.it('expires cookies and prioritizes Max-Age over Expires', function()
+        local jar = sessions.new()
+        jar:store(base, 'v=old; Expires=Thu, 01 Jan 1970 00:00:00 GMT')
+        spec.truthy(not jar:header(base))
+        jar:store(base, 'v=new; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=300')
+        spec.equal(jar:header(base), 'v=new')
+        jar:store(base, 'v=deleted; Max-Age=0')
+        spec.truthy(not jar:header(base))
     end)
 end)
 

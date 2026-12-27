@@ -30,7 +30,9 @@ function M.failure(resp)
         and not head:find('<main', 1, true) and not head:find('<article', 1, true) then
         local visible = head:gsub('<noscript.-</noscript>', ''):gsub('<script.-</script>', '')
             :gsub('<head.-</head>', ''):gsub('<[^>]*>', '')
-        if not visible:find('%S') then return 'js_required' end
+        -- Let WebFetch inspect declarative article data before rejecting a JS shell.
+        if not visible:find('%S') and not head:find('application/json', 1, true)
+            and not head:find('application/ld+json', 1, true) then return 'js_required' end
     end
 end
 

@@ -1,5 +1,5 @@
 -- xagent/tools/web_fetch.lua — fetch a URL and return its content as Markdown.
--- Uses the shared async HTTP/HTTPS client (follows redirects, gunzips); HTML is
+-- Uses the shared async HTTP/HTTPS client with per-question redirects and cookies. HTML is
 -- converted by html_md, which also maps headings and anchors so the model can
 -- jump to `url#anchor` or page through with `offset` instead of getting the
 -- first 16KB of a large manual. MUST run inside the agent coroutine (await).
@@ -27,36 +27,80 @@ local UA = 'Mozilla/5.0 (compatible; xagent/0.1)'
 -- host can take a minute per download (lua.org's 364KB manual from here), so
 -- keep the last few successful responses briefly.
 local CACHE_SIZE, CACHE_TTL = 4, 300
-local cache = {}
+local sessions = require('xagent.tools.web_session')
+local redirects = {[301]=true, [302]=true, [303]=true, [307]=true, [308]=true}
 
-local function cached_get(url)
+local function cached_get(url, session)
+    local cache, cookie = session.cache, session:header(url)
     local now = os.time()
     for i, e in ipairs(cache) do
         if e.url == url then
             table.remove(cache, i)
-            if now - e.at <= CACHE_TTL then table.insert(cache, 1, e); return nil, e.resp end
+            if e.cookie == cookie and now - e.at <= CACHE_TTL then
+                table.insert(cache, 1, e)
+                return nil, e.resp
+            end
             break
         end
     end
     local err, resp = async.await(function(resolve)
-        httpc.get(url, { timeout_ms = 20000, headers = { ['User-Agent'] = UA } },
+        -- Rebuild headers at every hop. The generic client forwards its original headers.
+        httpc.get(url, {timeout_ms = 20000, max_redirects = 0, headers = {['User-Agent'] = UA, Cookie = cookie}},
             function(e, r) resolve(e, r) end)
     end)
     if err or not resp then return '[network_error] ' .. tostring(err or 'no response') end
+    local headers = resp.headers or {}
+    for _, h in ipairs(resp.header_list or {}) do
+        if h.name:lower() == 'set-cookie' then session:store(url, h.value) end
+    end
+    local changed = cookie ~= session:header(url)
+    if redirects[resp.status] and headers.location then
+        return nil, resp, changed, html_md.resolve_url(url, headers.location)
+    end
     local failure = web.failure(resp)
     if failure then
-        return string.format('[%s] HTTP %s; no usable evidence. Try another source.', failure, resp.status)
+        return string.format('[%s] HTTP %s; no usable evidence. Try another source.', failure, resp.status),
+            nil, changed and failure == 'js_required'
     end
-    if not html_md.meta_refresh(resp.body or '', url) then
-        table.insert(cache, 1, { url = url, at = now, resp = resp })
+    if not (headers['cache-control'] or ''):lower():find('no-store', 1, true)
+        and not html_md.meta_refresh(resp.body or '', url) then
+        table.insert(cache, 1, {url=url, at=now, resp=resp, cookie=cookie})
         cache[CACHE_SIZE + 1] = nil
     end
-    return err, resp
+    return nil, resp, changed
+end
+
+local function load_page(url, session)
+    local fetch_url, fragment = url:match('^([^#]*)#(.*)$')
+    fetch_url = fetch_url or url
+    local hops, refreshes = 0, 0
+    while true do
+        local err, resp, changed, target = cached_get(fetch_url, session)
+        if err then
+            return nil, 'Error fetching ' .. fetch_url .. ': ' .. err, fragment, changed, fetch_url
+        end
+        if target then
+            hops = hops + 1
+        elseif (resp.headers and resp.headers['content-type'] or ''):lower():find('html', 1, true) then
+            target = html_md.meta_refresh(resp.body or '', fetch_url)
+            refreshes = refreshes + 1
+        end
+        if not target then return resp, fetch_url, fragment, changed end
+        target = target:gsub('#.*$', '')
+        if hops > 5 or refreshes > 3 or not target:match('^https?://') or target:find('[%s%c]')
+            or (target == fetch_url and not changed) then
+            return nil, '[redirect] Invalid or repeated redirect.'
+        end
+        if web.engine(fetch_url) and not web.engine(target) then
+            return nil, '[redirect] Search redirected away from results.'
+        end
+        fetch_url = target
+    end
 end
 
 -- Follow at most one same-endpoint pagination link. Never follow result URLs
 -- automatically, and keep page one if the second request fails.
-local function next_page(body, url)
+local function next_page(session, body, url)
     local endpoint = url:match('^[^?#]+')
     local function query(link)
         local q = link:match('[?&]q=([^&#]+)')
@@ -67,8 +111,8 @@ local function next_page(body, url)
             local target = html_md.resolve_url(url, html_md.attribute(tag, 'href') or '')
             if target ~= url and target:match('^[^?#]+') == endpoint and not target:find('[%s%c#]')
                 and query(url) and query(url) == query(target) then
-                local err, resp = cached_get(target)
-                if err then return end
+                local resp, final = load_page(target, session)
+                if not resp or final ~= target then return end
                 local data = resp.body or ''
                 local kind = resp.headers and resp.headers['content-type'] or ''
                 return html_md.to_utf8(data, html_md.charset(data, kind))
@@ -78,39 +122,51 @@ local function next_page(body, url)
 end
 
 
-local function load_page(url)
-    -- The fragment never goes over the wire; it picks the starting anchor.
-    local fetch_url, fragment = url:match('^([^#]*)#(.*)$')
-    fetch_url = fetch_url or url
-    local err, resp = cached_get(fetch_url)
-    if err then
-        return nil, 'Error fetching ' .. url .. ': ' .. tostring(err)
-    end
-    -- HTTP redirects are followed by the client; meta-refresh stubs are not.
-    for _ = 1, 3 do
-        local ctype = (resp.headers and resp.headers['content-type'] or ''):lower()
-        local target = ctype:find('html', 1, true) and html_md.meta_refresh(resp.body or '', fetch_url)
-        if not target or not target:match('^https?://') then break end
-        if web.engine(fetch_url) and (target == fetch_url or not web.engine(target)) then
-            return nil, '[redirect] Search redirected away from results.'
-        end
-        if target == fetch_url then break end
-        local e2, r2 = cached_get(target)
-        if e2 then return nil, 'Error fetching ' .. target .. ': ' .. e2 end
-        fetch_url, resp = target, r2
-    end
-
-    return resp, fetch_url, fragment
-end
-
-local function invalidate(url)
+local function invalidate(cache, url)
     for i = #cache, 1, -1 do
         if cache[i].url == url then table.remove(cache, i) end
     end
 end
 
 -- Read declarative article data only. Never execute page scripts.
-local function article_data(body)
+local function embedded_article(node, url, depth)
+    if type(node) ~= 'table' or depth > 5 then return end
+    local title = node.headline or node.title
+    local content = node.articleBody or node.content
+    if type(content) == 'string' and content:find('%S') and
+        (node.articleBody or (type(title) == 'string' and title:find('%S'))) then
+        local doc = html_md.convert(content, url, true)
+        if doc.markdown:find('%S') then
+            if type(title) == 'string' then doc.title = title end
+            if type(node.imageList) == 'table' then
+                local lines = {doc.markdown}
+                local seen = {}
+                for i = 1, math.min(#node.imageList, 32) do
+                    local item = node.imageList[i]
+                    local path = type(item) == 'table' and item.url or item
+                    if type(path) == 'string' and path ~= '' and #path <= 4096
+                        and not path:find('[%c%s()]') then
+                        local link = html_md.resolve_url(url, path)
+                        if link:match('^https?://') and not seen[link]
+                            and not doc.markdown:find(link, 1, true) then
+                            lines[#lines+1] = '![](' .. link .. ')'
+                            seen[link] = true
+                        end
+                    end
+                end
+                doc.markdown = table.concat(lines, '\n\n')
+            end
+            return doc
+        end
+    end
+    -- Only follow article containers, never dump unrelated application state.
+    for _, key in ipairs({'article', 'data', 'props', 'pageProps', 'post'}) do
+        local doc = embedded_article(node[key], url, depth+1)
+        if doc then return doc end
+    end
+end
+
+local function article_data(body, url)
     local lower = body:lower()
     local pos = 1
     while true do
@@ -120,16 +176,24 @@ local function article_data(body)
         if not close then return end
         pos = close + 8
         local kind = html_md.attribute(lower:sub(start, last), 'type')
-        if kind == 'application/ld+json' and close - last <= 1024 * 1024 then
-            local ok, data = pcall(require('xutils').json_unpack, body:sub(last + 1, close - 1))
-            if ok and type(data) == 'table' then
+        if (kind == 'application/ld+json' or kind == 'application/json')
+            and close - last <= 1024 * 1024 then
+            local raw = body:sub(last + 1, close - 1)
+            if raw:match('^%s*%%7[Bb]') then
+                raw = raw:gsub('%%(%x%x)', function(hex) return string.char(tonumber(hex, 16)) end)
+            end
+            local ok, data = pcall(require('xutils').json_unpack, raw)
+            if ok and type(data) == 'table' and kind == 'application/json' then
+                local doc = embedded_article(data, url, 0)
+                if doc then return doc, 'embedded JSON' end
+            elseif ok and type(data) == 'table' then
                 local nodes = data['@graph'] or (data[1] and data) or {data}
                 if type(nodes) == 'table' then
                     for _, node in ipairs(nodes) do
                         local text = type(node) == 'table' and node.articleBody
                         if type(text) == 'string' and text:find('%S') then
                             return { markdown = text, title = type(node.headline) == 'string' and node.headline,
-                                anchors = {}, headings = html_md.markdown_headings(text) }
+                                anchors = {}, headings = html_md.markdown_headings(text) }, 'JSON-LD articleBody'
                         end
                     end
                 end
@@ -160,13 +224,11 @@ function M.render(body, opts)
             end
         end
         doc = html_md.convert(body, opts.url, not engine)
-        if not engine and not doc.markdown:find('%S') then
-            structured = article_data(body)
-            if structured then
-                doc = structured
-            elseif body:lower():find('<script', 1, true) then
-                return '[js_required] No readable HTML or article data. Use an available browser tool ' ..
-                    'to read the rendered page or find another source. Do not infer absence: ' .. opts.url, true
+        if not engine and not doc.markdown:find('%S') and body:lower():find('<script', 1, true) then
+            doc, structured = article_data(body, opts.url)
+            if not doc then
+                return '[js_required] No readable HTML or article data. Try a different public source. ' ..
+                    'Do not infer absence: ' .. opts.url, true
             end
         end
     else
@@ -175,7 +237,7 @@ function M.render(body, opts)
     end
     local md = doc.markdown
     local notes = {}
-    if structured then notes[1] = 'JSON-LD articleBody; verify against the rendered page' end
+    if structured then notes[1] = structured .. '; verify against the rendered page' end
 
     local start = 0
     local auto_start = 0      -- where a plain first read starts (<main> / <h1>)
@@ -262,10 +324,17 @@ function M.render(body, opts)
     return text.valid_utf8(table.concat(lines, '\n'))
 end
 
-local function fetch_once(input, research)
-    local url = input.url
-    local resp, fetch_url, fragment = load_page(url)
-    if not resp then return {content = fetch_url, is_error = true} end
+local function fetch_once(input, research, retry_session, retry_url)
+    local session = retry_session or (research and research.http_session) or sessions.new()
+    if research then research.http_session = session end
+    local url = retry_url or input.url
+    local resp, fetch_url, fragment, changed, failed_url = load_page(url, session)
+    if not resp then
+        if changed and not retry_session then
+            return fetch_once(input, research, session, failed_url .. (fragment and '#' .. fragment or ''))
+        end
+        return {content = fetch_url, is_error = true}
+    end
 
     local mime = (resp.headers and resp.headers['content-type'] or ''):lower():match('^image/[%w+.-]+')
     if input.view_image == true and not mime then
@@ -290,11 +359,17 @@ local function fetch_once(input, research)
     end
     local content, failed = M.render(resp.body or '', {
         url = fetch_url, fragment = fragment, offset = input.offset, prompt = input.prompt, research = research,
-        next_page = next_page, limit = input.limit,
+        next_page = function(body, base) return next_page(session, body, base) end,
+        limit = input.limit,
         status = resp.status,
         content_type = resp.headers and resp.headers['content-type'] or '',
     })
-    if failed then invalidate(fetch_url) end
+    if failed then
+        invalidate(session.cache, fetch_url)
+        if changed and not retry_session and content:find('[js_required]', 1, true) == 1 then
+            return fetch_once(input, research, session, fetch_url .. (fragment and '#' .. fragment or ''))
+        end
+    end
     return { content = content, is_error = failed or false }
 end
 
