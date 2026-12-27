@@ -94,7 +94,7 @@ static bool check_toolbar_resize(xui_window *window, xui_widget_id composer)
         !xui_window_bounds(window, send, &send_bounds) || !xui_window_bounds(window, composer, &editor_bounds) ||
         !GetWindowRect(edit, &native_edit)) return false;
 
-    return model_bounds.width == 102 && send_bounds.width == 32 &&
+    return model_bounds.width == 122 && send_bounds.width == 32 &&
         fabsf(send_bounds.x - model_bounds.x - model_bounds.width - 8) < 0.01f &&
         fabsf(send_bounds.x + send_bounds.width - bar.x - bar.width) < 0.01f &&
         native_edit.right - native_edit.left == lround(editor_bounds.width * scale) &&
