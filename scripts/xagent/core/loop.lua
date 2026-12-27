@@ -73,12 +73,20 @@ local function emit_budget(opts, messages, emit, last_usage, anchor)
     emit({ type = 'budget', budget = snap })
 end
 
+local turn_log = require('xagent.core.turn_log')
+
 function M.run(opts)
     local images = require('xagent.llm.image_files')
     local session = opts.session or {}
     local messages = opts.messages
     local question, web_state = messages[#messages], nil
-    local function emit(ev) if opts.on_event then opts.on_event(ev) end end
+    local round = 0
+    local function emit(ev)
+        if ev.type == 'done' or ev.type == 'error' then
+            turn_log.write(session, round, 'stop', ev.stop_reason or (ev.error and 'error' or 'missing'), ev.error)
+        end
+        if opts.on_event then opts.on_event(ev) end
+    end
 
     -- Summed over every request this turn (input/output and the cache counters).
     local total = { input_tokens = 0, output_tokens = 0 }
@@ -89,6 +97,7 @@ function M.run(opts)
     local last_usage, anchor = opts.last_usage, opts.usage_anchor_index
 
     for turn = 1, (opts.max_turns or M.MAX_TURNS) do
+        round = turn
         -- Cancellation point: checked at the turn boundary, where the history is
         -- in a clean state (any tool_use already has its paired tool_result), so
         -- a cancelled session can be saved and resumed without a dangling pair.
@@ -117,6 +126,7 @@ function M.run(opts)
         local outgoing = session.vision_disabled and images.text_only(messages) or messages
         while true do
             local streamed = false
+            turn_log.write(session, turn, 'request')
             result, err = stream_turn(
                 opts.cfg,
                 {
@@ -130,6 +140,7 @@ function M.run(opts)
                 function(delta) streamed = true; emit({ type = 'text', text = delta }) end,
                 function(id, name) streamed = true; emit({ type = 'tool_use_start', id = id, name = name }) end
             )
+            turn_log.write(session, turn, 'response', result and result.stop_reason, err)
             if err and not streamed and not session.vision_disabled and images.vision_rejected(err)
                 and not (opts.should_stop and opts.should_stop()) then
                 outgoing = images.text_only(messages)
@@ -195,6 +206,7 @@ function M.run(opts)
             require('xagent.tools.web_content').checkpoint(web_state, assistant.content, tool_results)
         end
         messages[#messages + 1] = { role = 'user', content = tool_results }
+        turn_log.write(session, turn, 'tools_done')
     end
 
     emit({ type = 'done', stop_reason = 'max_turns', usage = total })
