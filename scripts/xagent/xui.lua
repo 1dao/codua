@@ -303,7 +303,12 @@ local function run_turn(turn)
                 elseif event.type == 'truncated_retry' or event.type == 'assistant' then
                     turn.partial = ''
                 elseif event.type == 'compact_start' then
-                    turn.status = '正在压缩上下文…'
+                    turn.compact_started = xtimer.now_ms()
+                    turn.status = '正在压缩上下文.'
+                elseif event.type == 'compact' and turn.compact_started then
+                    turn.compact_started = nil
+                    turn.status = '正在思考…'
+                    turn.next_publish = 0
                 elseif event.type == 'error' then
                     turn.error = event.error
                 end
@@ -457,6 +462,7 @@ local function update()
         if turn then
             turn_log.write(turn.entry.session, 0, 'cancel_requested', 'user_stop')
             turn.entry.session.cancelled = true
+            turn.compact_started = nil
             turn.status, turn.dirty = '正在停止，等待当前模型请求结束…', true
             require('xagent.llm.common').cancel_stopped()
         end
@@ -473,7 +479,19 @@ local function update()
         end
     end
     local visible = window.current and window.turns[window.current.token]
-    if visible and visible.dirty and xtimer.now_ms() >= visible.next_publish then show_current() end
+    if visible then
+        local now = xtimer.now_ms()
+        if visible.compact_started then
+            local dots = math.floor((now - visible.compact_started) / 400) % 3 + 1
+            local status = '正在压缩上下文' .. string.rep('.', dots)
+            if visible.status ~= status then
+                visible.status = status
+                if window.ui.set_status then window.ui:set_status(status)
+                else visible.dirty = true end
+            end
+        end
+        if visible.dirty and now >= visible.next_publish then show_current() end
+    end
     window.tools:prune(window.cwd(), window.turns)
 end
 

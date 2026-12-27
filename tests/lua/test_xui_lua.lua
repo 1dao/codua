@@ -59,8 +59,12 @@ return {
             assert(not native:find('model'):is_enabled())
             assert(not native:find('reference'):is_enabled())
             assert(opts.messages[#opts.messages].content == prompt)
-            opts.on_event({type = 'text', text = first})
             fixture = coroutine.running()
+            opts.on_event({type = 'compact_start'})
+            coroutine.yield()
+            opts.on_event({type = 'compact', did_compact = true})
+            coroutine.yield()
+            opts.on_event({type = 'text', text = first})
             coroutine.yield()
             opts.on_event({type = 'text', text = more})
             coroutine.yield()
@@ -169,6 +173,19 @@ return {
                 {type = 'change', id = 'model', value = 1},
             }
             assert(model:set_value(1))
+            phase = 'compact_one'
+        elseif phase == 'compact_one' and native:find('status'):get_text() == '正在压缩上下文.' then
+            phase = 'compact_two'
+        elseif phase == 'compact_two' and native:find('status'):get_text() == '正在压缩上下文..' then
+            phase = 'compact_three'
+        elseif phase == 'compact_three' and native:find('status'):get_text() == '正在压缩上下文...' then
+            phase = 'compact_repeat'
+        elseif phase == 'compact_repeat' and native:find('status'):get_text() == '正在压缩上下文.' then
+            assert(coroutine.resume(fixture))
+            phase = 'compact_done'
+        elseif phase == 'compact_done' then
+            assert(native:find('status'):get_text() == '正在思考…')
+            assert(coroutine.resume(fixture))
             phase = 'initial'
         elseif phase == 'initial' and fixture and find_row(function(row) return row.kind == 'code' end) then
             local code = assert(find_row(function(row) return row.kind == 'code' end))

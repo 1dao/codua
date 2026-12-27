@@ -58,11 +58,14 @@ local function maybe_compact(opts, messages, emit, last_usage, anchor)
     })
     if res.did_compact or res.did_micro then
         compaction.replace_in_place(messages, res.messages)
+    end
+    if res.error == 'cancelled' then return false, true end
+    if res.did_compact or res.did_micro or res.error then
         emit({ type = 'compact', did_compact = res.did_compact, did_micro = res.did_micro,
-               summary = res.summary, kept_tail = res.kept_tail, estimated = res.estimated })
+               summary = res.summary, kept_tail = res.kept_tail, estimated = res.estimated, error = res.error })
         if res.did_compact then return true end   -- history reshaped: anchor is now stale
     end
-    return false, res.error == 'cancelled'
+    return false
 end
 
 -- Emit the current context-budget snapshot (drives the GUI meter).

@@ -255,6 +255,10 @@ function View:update_models(result)
     assert(self.model:set_enabled(not self.busy and #profiles > 0))
 end
 
+function View:set_status(status)
+    assert(self.window:set_text(self.ids.status, status or ''))
+end
+
 function View:set_busy(busy)
     if self.busy == busy then return end
     self.busy = busy
@@ -965,7 +969,7 @@ function View:receive(item, current, state, items)
     local ready = self.native_layout and '↑' or '发送'
     assert(self.window:set_text('send', streaming and '停止' or ready))
     assert(self.window:set_text(self.ids.title, text.valid_utf8(tostring(item.title or '新对话')):gsub('%z', ' ')))
-    assert(self.window:set_text(self.ids.status, state.status or ''))
+    self:set_status(state.status)
     if self.native_layout then
         local has_transcript = current and #current.transcript > 0 or false
         self.empty = not has_transcript
