@@ -436,7 +436,7 @@ spec.describe('proxy config', function()
 end)
 
 spec.describe('HTTP stream lifecycle', function()
-    local function simulate(cancel, silent, respond)
+    local function simulate(cancel, silent, respond, replay)
         local now, tick, wire, failure, closed = 0
         local timer = {
             inited = function() return true end,
@@ -462,14 +462,29 @@ spec.describe('HTTP stream lifecycle', function()
         common.stream_message({
             build_request = function() return { url = 'http://localhost/', headers = {}, body = '{}' } end,
             new_decoder = function(cb)
+                if replay then
+                    return {
+                        on_sse = function() cb.on_text('partial'); cb.on_tool_use_start('id', 'Bash') end,
+                        finish = function() cb.on_error('stream ended before the response completed') end,
+                    }
+                end
                 if respond then
                     return { finish = function() cb.on_error('no response from model: closed') end }
                 end
                 return { on_sse = function() end, finish = function() error('late finish') end }
             end,
-        }, { max_retries = respond and 0 or nil }, { should_stop = function() return cancel end }, {
+        }, { max_retries = replay and 1 or respond and 0 or nil }, { should_stop = function() return cancel end }, {
+            on_stream_retry = replay and replay.reset,
             on_error = function(err) assert(not failure); failure = err end,
         })
+        if replay then
+            local first = wire
+            first.on_sse('message', '{}')
+            if silent then first.on_done() else first.on_error('reset') end
+            first.on_error('late close')
+            if wire ~= first then wire.on_error('retry failed') end
+            return failure
+        end
         if respond then
             respond(wire)
             wire.on_done('socket_error')
@@ -495,6 +510,19 @@ spec.describe('HTTP stream lifecycle', function()
         spec.truthy(failure:find(cancel and 'cancelled' or
             (silent and '300 seconds' or '180 seconds'), 1, true))
     end
+    spec.it('bounds partial stream replay and respects cancellation and opt-in', function()
+        local count = 0
+        local replay = { reset = function(n, partial)
+            spec.equal(n, 1)
+            spec.truthy(partial)
+            count = count + 1
+        end }
+        spec.equal(simulate(false, true, nil, replay), 'connection error: retry failed')
+        spec.equal(simulate(false, false, nil, replay), 'connection error: retry failed')
+        spec.equal(simulate(true, false, nil, replay), 'connection error: reset')
+        spec.equal(simulate(false, false, nil, {}), 'connection error: reset')
+        spec.equal(count, 2)
+    end)
     spec.it('distinguishes a dropped socket from a non-streaming response', function()
         local dropped = simulate(false, false, function() end)
         spec.truthy(dropped:find('no HTTP headers') and dropped:find('socket_error'))

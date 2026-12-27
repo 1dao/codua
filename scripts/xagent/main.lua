@@ -99,6 +99,9 @@ local function make_printer()
             end
         elseif ev.type == 'vision_rejected' then
             out('\n[Model rejected image input. Retrying with text only.]\n')
+        elseif ev.type == 'stream_retry' then
+            streaming = false
+            out('\n[retrying model request ' .. ev.attempt .. ']\n')
         elseif ev.type == 'truncated_retry' then
             if streaming then out('\n'); streaming = false end
             out(string.format('\27[35m[output cut off at %s tok — retrying at %s]\27[0m\n',

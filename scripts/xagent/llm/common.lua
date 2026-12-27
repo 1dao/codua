@@ -135,9 +135,8 @@ end
 --   cb = { on_text(delta), on_tool_use_start(id, name), on_tool_input(id, frag),
 --          on_done(result), on_error(msg) }
 --   params = { messages, system?, tools?, model?, max_tokens?, tool_choice? }
--- Retries (up to cfg.max_retries, default 2) when the connection drops before
--- ANY content is surfaced — a connection reset, a 5xx, or a 429. This is safe
--- because nothing was shown yet, so a re-run can't duplicate visible output.
+-- After visible output, only replay interrupted streams for consumers
+-- that can discard provisional text and tool starts via on_stream_retry.
 -- A 4xx (other than 429) is a real client error and is surfaced immediately.
 function M.stream_message(codec, cfg, params, cb)
     cb = cb or {}
@@ -188,7 +187,11 @@ function M.stream_message(codec, cfg, params, cb)
                 end
             end
             api_log.fail(rec, { error = msg })
-            if transient and not got_content and n < max_retries then
+            local interrupted = type(msg) == 'string' and
+                (msg:match('^connection error:') or msg:find('stream ended before', 1, true))
+            if transient and n < max_retries and (not got_content or (interrupted and cb.on_stream_retry))
+                and not (params.should_stop and params.should_stop()) then
+                if cb.on_stream_retry then cb.on_stream_retry(n + 1, got_content, msg) end
                 attempt(n + 1)            -- immediate re-attempt (fresh connection)
             elseif cb.on_error then
                 cb.on_error(msg)

@@ -111,6 +111,8 @@ local function init()
         api_log.append_raw(request, 'data: ' .. string.rep('x', 4000000))
         opts.on_event({type = 'text', text = '将被重试的片段'})
         opts.on_event({type = 'truncated_retry'})
+        opts.on_event({type = 'text', text = '将被重试的片段'})
+        opts.on_event({type = 'stream_retry', attempt = 1})
         opts.on_event({type = 'text', text = markdown_reply})
         model_turn = {thread = coroutine.running(), stopped = opts.should_stop}
         coroutine.yield()

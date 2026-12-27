@@ -24,10 +24,11 @@ local DEFAULT_MAX_TOKENS = 4096
 M.MAX_TOKENS_CEILING = 32000
 
 -- One streaming turn. Streams text out via on_text; returns (result, err).
-local function stream_turn(cfg, params, on_text, on_tool_use_start)
+local function stream_turn(cfg, params, on_text, on_tool_use_start, on_stream_retry)
     return async.await(function(resolve)
         provider.stream_message(cfg, params, {
             on_text = on_text,
+            on_stream_retry = on_stream_retry,
             on_tool_use_start = on_tool_use_start,
             on_done = function(result) resolve(result, nil) end,
             on_error = function(err) resolve(nil, err) end,
@@ -138,7 +139,12 @@ function M.run(opts)
                     max_tokens = eff_max,
                 },
                 function(delta) streamed = true; emit({ type = 'text', text = delta }) end,
-                function(id, name) streamed = true; emit({ type = 'tool_use_start', id = id, name = name }) end
+                function(id, name) streamed = true; emit({ type = 'tool_use_start', id = id, name = name }) end,
+                function(attempt, partial, failure)
+                    turn_log.write(session, turn, partial and 'partial_retry' or 'retry', attempt, failure)
+                    streamed = false
+                    emit({ type = 'stream_retry', attempt = attempt })
+                end
             )
             turn_log.write(session, turn, 'response', result and result.stop_reason, err)
             if err and not streamed and not session.vision_disabled and images.vision_rejected(err)

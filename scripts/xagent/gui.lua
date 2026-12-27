@@ -461,17 +461,16 @@ local function on_event(tab, ev)
         -- context limit, not something to announce in the transcript.
     elseif ev.type == 'vision_rejected' then
         add(tab, 'tool_result', '当前模型不支持图片输入，正在用纯文本重试。切换模型后将重新启用图片。')
-    elseif ev.type == 'truncated_retry' then
-        -- The turn was cut off at max_tokens mid-output; the loop is re-running it
-        -- with a larger cap. Drop the partial assistant text so the re-stream
-        -- doesn't duplicate it; keep the turn busy (thinking dots continue).
+    elseif ev.type == 'truncated_retry' or ev.type == 'stream_retry' then
+        -- Discard provisional output before replaying the model request.
         if tab.cur then
             for i = #tab.entries, 1, -1 do
                 if tab.entries[i] == tab.cur then table.remove(tab.entries, i); break end
             end
         end
         tab.text_tail = ''; tab.cur = nil
-        tab.status = string.format('输出较大，提升上限重试 (%s→%s)',
+        tab.status = ev.type == 'stream_retry' and ('正在重试模型请求… ' .. ev.attempt)
+            or string.format('输出较大，提升上限重试 (%s→%s)',
             tostring(ev.from or '?'), tostring(ev.to or '?'))
     elseif ev.type == 'done' then
         flush_tail(tab); clear_thinking(tab); tab.busy = false
