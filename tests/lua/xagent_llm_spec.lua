@@ -501,6 +501,7 @@ spec.describe('HTTP stream lifecycle', function()
         common.stream_message({
             build_request = function() return { url = 'http://localhost/', headers = {}, body = '{}' } end,
             new_decoder = function(cb)
+                if replay and replay.codec then return replay.codec.new_decoder(cb) end
                 if replay then
                     return {
                         on_sse = function()
@@ -518,6 +519,9 @@ spec.describe('HTTP stream lifecycle', function()
             end,
         }, { max_retries = replay and 1 or respond and 0 or nil }, { should_stop = function() return cancel end }, {
             on_stream_retry = replay and replay.reset,
+            on_stream_resumed = replay and replay.resumed,
+            on_text = replay and replay.text,
+            on_tool_use_start = replay and replay.tool,
             on_error = function(err) assert(not failure); failure = err end,
         })
         if replay then
@@ -525,6 +529,7 @@ spec.describe('HTTP stream lifecycle', function()
             first.on_sse('message', '{}')
             if silent then first.on_done() else first.on_error('reset') end
             first.on_error('late close')
+            if wire ~= first and replay.recover then replay.recover(wire); return failure end
             if wire ~= first then wire.on_error('retry failed') end
             return failure
         end
@@ -553,6 +558,34 @@ spec.describe('HTTP stream lifecycle', function()
         spec.truthy(failure:find(cancel and 'cancelled' or
             (silent and '300 seconds' or '180 seconds'), 1, true))
     end
+    spec.it('resumes once on valid retry data before reasoning, tools or visible text', function()
+        for _, case in ipairs({
+            {'openai', '{"choices":[{"delta":{"reasoning_content":"thinking"}}]}', 'retry,resumed'},
+            {'openai', '{"choices":[{"delta":{"content":"ok"}}]}', 'retry,resumed,text'},
+            {'anthropic', '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"x","name":"Read","input":{}}}', 'retry,resumed,tool'},
+            {'responses', '{"type":"response.created"}', 'retry,resumed'},
+        }) do
+            local events = {}
+            local function record(name) return function() events[#events+1] = name end end
+            simulate(false, false, nil, {
+                codec=require('xagent.llm.' .. case[1]), reset=record('retry'), resumed=record('resumed'),
+                text=record('text'), tool=record('tool'),
+                recover=function(wire)
+                    wire.on_headers(200)
+                    wire.on_sse('ping','{"type":"ping"}')
+                    spec.equal(table.concat(events,','),'retry')
+                    wire.on_sse('message',case[2])
+                    spec.equal(table.concat(events,','),case[3])
+                    if case[3] == 'retry,resumed' then
+                        wire.on_sse('message',case[2])
+                        spec.equal(table.concat(events,','),case[3])
+                    end
+                    wire.on_error('test cleanup')
+                end,
+            })
+            spec.equal(table.concat(events,','),case[3])
+        end
+    end)
     spec.it('bounds partial stream replay and respects cancellation and opt-in', function()
         local count = 0
         local replay = { reset = function(n, partial)

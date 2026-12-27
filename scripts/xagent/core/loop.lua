@@ -28,11 +28,12 @@ function M.next_output_limit(limit, ceiling)
 end
 
 -- One streaming turn. Streams text out via on_text; returns (result, err).
-local function stream_turn(cfg, params, on_text, on_tool_use_start, on_stream_retry)
+local function stream_turn(cfg, params, on_text, on_tool_use_start, on_stream_retry, on_stream_resumed)
     return async.await(function(resolve)
         provider.stream_message(cfg, params, {
             on_text = on_text,
             on_stream_retry = on_stream_retry,
+            on_stream_resumed = on_stream_resumed,
             on_tool_use_start = on_tool_use_start,
             on_done = function(result) resolve(result, nil) end,
             on_error = function(err) resolve(nil, err) end,
@@ -163,7 +164,8 @@ function M.run(opts)
                     turn_log.write(session, turn, partial and 'partial_retry' or 'retry', attempt, failure)
                     streamed = false
                     emit({ type = 'stream_retry', attempt = attempt })
-                end
+                end,
+                function() emit({ type = 'stream_resumed' }) end
             )
             turn_log.write(session, turn, 'response', result and result.stop_reason, err)
             if err and not streamed and not session.vision_disabled and images.vision_rejected(err)

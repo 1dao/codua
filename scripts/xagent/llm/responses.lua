@@ -185,6 +185,10 @@ function M.new_decoder(cb)
         local ok, e = pcall(json.json_unpack, data or '')
         if not ok or type(e) ~= 'table' then return fail('Invalid Responses stream JSON') end
         local kind = e.type or event
+        if cb.on_response_start and type(kind) == 'string' and kind:match('^response%.')
+            and kind ~= 'response.failed' and kind ~= 'response.incomplete' and kind ~= 'response.error' then
+            cb.on_response_start()
+        end
         if kind == 'response.output_item.added' or kind == 'response.output_item.done' then
             if type(e.item) == 'table' then item(e.output_index, e.item) end
         elseif kind == 'response.output_text.delta' or kind == 'response.refusal.delta' then

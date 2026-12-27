@@ -300,6 +300,8 @@ local function run_turn(turn)
                 elseif event.type == 'stream_retry' then
                     turn.partial = ''
                     turn.status = '正在重试模型请求… ' .. event.attempt
+                elseif event.type == 'stream_resumed' then
+                    turn.status = '正在思考…'
                 elseif event.type == 'truncated_retry' or event.type == 'assistant' then
                     turn.partial = ''
                 elseif event.type == 'compact_start' then

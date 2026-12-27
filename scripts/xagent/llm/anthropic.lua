@@ -286,6 +286,8 @@ function M.new_decoder(cb, cfg)
         if not ok or type(ev) ~= 'table' then return end
         local t = ev.type
 
+        if cb.on_response_start and (t == 'message_start' or t == 'content_block_start'
+            or t == 'content_block_delta') then cb.on_response_start() end
         self.got_any = true
 
         if t == 'message_start' then

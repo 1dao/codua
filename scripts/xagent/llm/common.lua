@@ -212,7 +212,16 @@ function M.stream_message(codec, cfg, params, cb)
             end
         end
 
+        -- Headers and keepalives don't establish that the model has resumed.
+        -- Reasoning may precede visible output and must not change replay eligibility.
+        local waiting = n > 0 and cb.on_stream_resumed
+        local function resumed()
+            if not waiting or finished then return end
+            waiting = nil
+            cb.on_stream_resumed()
+        end
         local decoder = codec.new_decoder({
+            on_response_start = waiting and resumed or nil,
             on_text = function(t) got_content = true; if cb.on_text then cb.on_text(t) end end,
             on_tool_use_start = function(id, name)
                 got_content = true

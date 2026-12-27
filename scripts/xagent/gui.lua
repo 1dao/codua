@@ -426,7 +426,10 @@ local function flush_tail(tab)
 end
 
 local function on_event(tab, ev)
-    if ev.type == 'text' then
+    if ev.type == 'stream_resumed' then
+        tab.status = '思考中'
+    elseif ev.type == 'text' then
+        tab.status = '正在生成'
         if not tab.cur then tab.cur = add(tab, 'assistant', '') end
         local complete, tail = utf8_split_complete(tab.text_tail .. ev.text)
         tab.text_tail = tail

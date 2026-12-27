@@ -405,6 +405,7 @@ function M.new_decoder(cb)
         local choices = type(ev.choices) == 'table' and ev.choices or {}
         local choice = choices[1]
         if type(choice) ~= 'table' then return end
+        if cb.on_response_start then cb.on_response_start() end
         local d = type(choice.delta) == 'table' and choice.delta or {}
 
         local reasoning = str(d.reasoning_content) or str(d.reasoning)
