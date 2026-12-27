@@ -423,7 +423,7 @@ bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_
                       char *error, size_t capacity)
 {
     const codua_theme *defaults = codua_theme_find(theme->name);
-    const HWND owner = GetParent(xui_window_win32_edit(window, xui_window_find(window, "editor")));
+    const HWND owner = xui_window_native_handle(window);
     xui_theme current;
     if (!defaults || !owner || !xui_window_get_theme(window, &current)) return false;
     palette_dialog state = {.window = window, .defaults = defaults, .apply = apply,

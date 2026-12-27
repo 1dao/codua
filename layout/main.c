@@ -1,6 +1,5 @@
 #include "theme.h"
 #include "images.h"
-#include "win32.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -20,10 +19,8 @@ static bool load_layout_file(xui_window *window, char *error, size_t capacity)
     }
     if (!xui_window_load_layout_file(window, path, error, capacity)) return false;
 
-    const xui_widget_id composer = xui_window_find_slot(window, "editor");
-    const HWND host = GetParent(xui_window_win32_edit(window, composer));
     const HICON icon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(CODUA_APP_ICON));
-    if (host && icon) SendMessageW(host, WM_SETICON, ICON_BIG, (LPARAM)icon);
+    if (icon) xui_window_set_icon(window, icon);
     return true;
 }
 
@@ -78,8 +75,8 @@ static bool check_toolbar_resize(xui_window *window, xui_widget_id composer)
     const xui_widget_id status = xui_window_find(window, "composer_status");
     const xui_widget_id models = xui_window_find(window, "models");
     const xui_widget_id send = xui_window_find(window, "send");
-    const HWND edit = xui_window_win32_edit(window, composer);
-    const HWND host = GetParent(edit);
+    const HWND edit = xui_window_native_control(window, composer);
+    const HWND host = xui_window_native_handle(window);
     float logical_width, logical_height;
     RECT frame, client, native_edit;
     if (!host || !GetWindowRect(host, &frame) || !GetClientRect(host, &client) ||
@@ -99,6 +96,40 @@ static bool check_toolbar_resize(xui_window *window, xui_widget_id composer)
         fabsf(send_bounds.x + send_bounds.width - bar.x - bar.width) < 0.01f &&
         native_edit.right - native_edit.left == lround(editor_bounds.width * scale) &&
         native_edit.bottom - native_edit.top == lround(editor_bounds.height * scale);
+}
+
+static bool check_native_colors(xui_window *window, const codua_theme *theme)
+{
+    const HWND host = xui_window_native_handle(window);
+    const char *edits[] = {"editor", "search", "rename", "model_name", "inspector_detail"};
+    const char *selects[] = {"models", "model_auth", "model_protocol"};
+    HDC dc = CreateCompatibleDC(NULL);
+    if (!dc) return false;
+    bool ok = true;
+    for (size_t i = 0; ok && i < ARRAYSIZE(edits); ++i) {
+        HWND edit = xui_window_native_control(window, xui_window_find(window, edits[i]));
+        xui_color fill = strcmp(edits[i], "inspector_detail") == 0 ? theme->sidebar : theme->field;
+        ok = edit && SendMessageW(host, WM_CTLCOLOREDIT, (WPARAM)dc, (LPARAM)edit) &&
+            GetBkColor(dc) == RGB(fill.r, fill.g, fill.b) &&
+            GetTextColor(dc) == RGB(theme->heading.r, theme->heading.g, theme->heading.b);
+        if (!ok) fprintf(stderr, "Unexpected edit colors: %s\n", edits[i]);
+    }
+    // The rounded field leaves the top-left pixel in the shared popup background.
+    HBITMAP pixel = CreateBitmap(1, 1, 1, 32, NULL);
+    HGDIOBJ previous = pixel ? SelectObject(dc, pixel) : NULL;
+    ok = ok && previous;
+    const xui_color root = theme->background;
+    for (size_t i = 0; ok && i < ARRAYSIZE(selects); ++i) {
+        HWND combo = xui_window_native_control(window, xui_window_find(window, selects[i]));
+        SetPixel(dc, 0, 0, RGB(255, 0, 255));
+        if (combo) SendMessageW(combo, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT);
+        ok = combo && GetPixel(dc, 0, 0) == RGB(root.r, root.g, root.b);
+        if (!ok) fprintf(stderr, "Unexpected select background: %s\n", selects[i]);
+    }
+    if (previous) SelectObject(dc, previous);
+    if (pixel) DeleteObject(pixel);
+    DeleteDC(dc);
+    return ok;
 }
 
 static bool check_view(xui_window *window, const codua_theme *theme)
@@ -160,7 +191,16 @@ int codua_layout_preview(int argc, char **argv)
             snprintf(error, sizeof(error), "Native message pump skipped a helper window");
             ok = false;
         }
-        ok = ok && check_view(window, &theme);
+        const char *names[] = {"classic", "light", "dark"};
+        const xui_widget_id form = xui_window_find(window, "model_editor");
+        ok = ok && xui_window_set_visible(window, form, true);
+        for (size_t i = 0; ok && i < ARRAYSIZE(names); ++i) {
+            const codua_theme *next = codua_theme_find(names[i]);
+            ok = apply_theme(window, next, error, sizeof(error)) && check_native_colors(window, next);
+        }
+        ok = ok && apply_theme(window, &theme, error, sizeof(error)) &&
+            check_native_colors(window, &theme) && xui_window_set_visible(window, form, false) &&
+            check_view(window, &theme);
         if (ok) puts("PASS Codua native UI");
     }
     while (ok && !self_test && !xui_window_closed(window)) {
