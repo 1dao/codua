@@ -685,7 +685,13 @@ function View:step()
         elseif event.type == 'context_menu' and not self.native_layout then
             self:show_transcript_menu(event)
         elseif event.action == 'send' and self.busy then
-            if not self.request then self.cancel = true end
+            if self.request and self.request[2] == 'send' then
+                -- Both clicks arrived before dispatch. Keep the draft for editing.
+                self.request = nil
+                self:set_busy(false)
+            elseif not self.request then
+                self.cancel = true
+            end
         elseif not self.request and (event.action == 'new' or event.action == 'open') then
             local token = event.action == 'new' and 'new' or event.node_id
             if token and (event.action == 'new' or self.history_items[token]) then

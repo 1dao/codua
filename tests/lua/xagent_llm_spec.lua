@@ -440,7 +440,8 @@ spec.describe('HTTP stream lifecycle', function()
         local now, tick, wire, failure, closed = 0
         local timer = {
             inited = function() return true end,
-            add = function(_, fn)
+            add = function(delay, fn)
+                spec.truthy(delay <= 50)
                 tick = fn
                 return { del = function() tick = nil end }
             end,

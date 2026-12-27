@@ -126,7 +126,14 @@ spec.describe('first-turn title', function()
             spec.equal(s.title, '刷新会话列表')
 
             s, co = begin()
+            s.cancelled = true
+            spec.truthy(request.params.should_stop())
+            request.callbacks.on_error('cancelled')
+            spec.equal(coroutine.status(co), 'dead')
+
+            s, co = begin()
             fire_timeout()
+            spec.truthy(request.params.should_stop())
             request.callbacks.on_done(reply)
             spec.equal(coroutine.status(co), 'dead')
             spec.equal(s.title, '检查会话保存逻辑')

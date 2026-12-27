@@ -219,12 +219,13 @@ function M.stream_message(codec, cfg, params, cb)
 
         -- A stalled HTTP stream can stay connected indefinitely. Mark it
         -- finished before close(), which can synchronously call on_done.
+        local poll_ms = params.should_stop and 50 or 500
         local function check_stream()
             watchdog = nil
             if finished then return end
             local cancelled = params.should_stop and params.should_stop()
             if not cancelled and os.time() - last_data < timeout_seconds then
-                watchdog = timer.add(500, check_stream, 1)
+                watchdog = timer.add(poll_ms, check_stream, 1)
                 return
             end
             finish()
@@ -259,7 +260,7 @@ function M.stream_message(codec, cfg, params, cb)
                 retry_or_fail(M.format_http_error(status, body), transient)
             end,
         })
-        if not finished then watchdog = timer.add(500, check_stream, 1) end
+        if not finished then watchdog = timer.add(poll_ms, check_stream, 1) end
     end
 
     attempt(0)

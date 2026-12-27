@@ -51,6 +51,9 @@ return {
         end
         require('xagent.mcp.bootstrap').bootstrap = function() return {} end
         dofile('tests/lua/xui_offline.lua')
+        local workspace = require('xagent.ui.workspace_directory')
+        workspace.load_last = utils.cwd
+        workspace.save_last = function() return true end
         require('xagent.core.loop').run = function(opts)
             assert(opts.cfg.model == 'offline')
             assert(not native:find('model'):is_enabled())
@@ -153,6 +156,11 @@ return {
             local start, finish = editor:get_edit_selection()
             assert(editor:get_text() == inserted .. draft_suffix and start == #inserted and finish == start)
             assert(editor:has_focus() and editor:set_text(prompt))
+            pending = {{type = 'shortcut', action = 'send_prompt', id = 'composer'}}
+            click('send')
+            phase = 'stopped_before_dispatch'
+        elseif phase == 'stopped_before_dispatch' then
+            assert(not fixture and native:find('composer'):get_text() == prompt)
             local model = assert(native:find('model'))
             assert(model:set_value(2) and model:get_value() == 2)
             pending = {
