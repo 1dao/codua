@@ -247,6 +247,17 @@ spec.describe('api_log redaction', function()
         spec.equal(rec.headers['api-key'], '***redacted***')
         spec.equal(rec.headers['content-type'], 'application/json')
     end)
+
+    spec.it('keeps logged usage separate from later request totals', function()
+        local api_log = require('xagent.llm.api_log')
+        local usage = {output_tokens=174}
+        local rec = api_log.begin({body='{}', session_id='usage-snapshot'})
+        api_log.finish(rec, {usage=usage, message={content='translator'}})
+        require('xagent.context.tokens').add_usage(usage, {output_tokens=2048})
+        spec.equal(usage.output_tokens, 2222)
+        spec.equal(rec.usage.output_tokens, 174)
+        api_log.clear('usage-snapshot')
+    end)
 end)
 
 spec.describe('common.json_encode', function()

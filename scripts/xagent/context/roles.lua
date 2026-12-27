@@ -83,24 +83,32 @@ local function matches(q, keys)
     end
 end
 
-local function simple_request(cfg, instruction, stop, limit, session_id)
-    local timer = require('xtimer')
-    if not timer.inited() then timer.init(16) end
-    local timeout, expired
-    local reply = async.await(function(resolve)
-        timeout = timer.add(15000, function()
-            timeout, expired = nil, true
-            resolve(nil)
-        end, 1)
+local function request_once(cfg, instruction, stop, limit, session_id)
+    -- Use the provider's stream idle timeout, including for slow reasoning models.
+    return async.await(function(resolve)
         require('xagent.llm.provider').stream_message(cfg, {
             messages = {{role='user', content=instruction}},
             max_tokens = limit,
             session_id = session_id,
-            should_stop = function() return expired or (stop and stop()) end,
-        }, {on_done=function(result) resolve(result) end, on_error=function() resolve(nil) end})
+            should_stop = stop,
+        }, {on_done=resolve, on_error=function() resolve(nil) end})
     end)
-    if timeout then timeout:del() end
-    if not reply then return end
+end
+
+local function simple_request(cfg, instruction, stop, limit, session_id)
+    local tokens = require('xagent.context.tokens')
+    local loop = require('xagent.core.loop')
+    local usage, reply = {}
+    while true do
+        if stop and stop() then return nil, usage end
+        reply = request_once(cfg, instruction, stop, limit, session_id)
+        if not reply then return nil, usage end
+        tokens.add_usage(usage, reply.usage)
+        if reply.stop_reason ~= 'max_tokens' then break end
+        local next_limit = loop.next_output_limit(limit)
+        if next_limit <= limit then return nil, usage end
+        limit = next_limit
+    end
     local content = reply.message and reply.message.content
     if type(content) == 'table' then
         local parts = {}
@@ -109,8 +117,10 @@ local function simple_request(cfg, instruction, stop, limit, session_id)
         end
         content = table.concat(parts)
     end
-    if reply.stop_reason == 'max_tokens' or type(content) ~= 'string' then return nil, reply.usage end
-    return content:match('^%s*(.-)%s*$'), reply.usage
+    if type(content) ~= 'string' or not content:find('%S') then
+        return nil, usage
+    end
+    return content:match('^%s*(.-)%s*$'), usage
 end
 
 local function classify(request, query)

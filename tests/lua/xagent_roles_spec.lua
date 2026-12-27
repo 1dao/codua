@@ -8,6 +8,49 @@ local generated = 'Translate faithfully.\nPreserve terminology.'
 local sys = sp.build({cwd='.', project_md='keep-this-rule'})
 
 spec.describe('role selection', function()
+    spec.it('retries truncated role requests, accounts for each attempt and discards partial prompts', function()
+        local original, directory = provider.stream_message, roles.directory
+        local calls, cancelled, mode, attempts = {}, false, 'success', {}
+        roles.directory = function() return dir end
+        provider.stream_message = function(_, params, cb)
+            local i = #calls + 1
+            calls[i] = params.max_tokens
+            local text, reason, count = 'partial', 'max_tokens', params.max_tokens
+            if i == 2 then
+                text, reason, count = 'translator', 'end_turn', 174
+            elseif i == 4 and mode == 'success' then
+                text, reason, count = generated, 'end_turn', 100
+            elseif i == 3 and mode == 'cancel' then
+                cancelled = true
+            end
+            attempts[i] = {output_tokens=count}
+            cb.on_done({message={content=text}, stop_reason=reason, usage=attempts[i]})
+        end
+        local ok, err = pcall(function()
+            for _, scenario in ipairs({'cancel', 'ceiling', 'success'}) do
+                mode, calls, cancelled = scenario, {}, false
+                local _, role, usage = coroutine.wrap(function()
+                    return roles.prepare(sys, {}, '翻译一段文字', nil, function() return cancelled end)
+                end)()
+                spec.equal(attempts[2].output_tokens, 174)
+                if mode == 'success' then
+                    spec.equal(table.concat(calls, ','), '1024,2048,2048,4096')
+                    spec.equal(role.prompt, generated)
+                    spec.equal(usage.output_tokens, 1024 + 174 + 2048 + 100)
+                else
+                    spec.equal(role.id, 'general')
+                    spec.equal(table.concat(calls, ','), mode == 'cancel' and '1024,2048,2048'
+                        or '1024,2048,2048,4096,8192,16384,32000')
+                    spec.nil_value(io.open(dir .. '/role_translator.json', 'r'))
+                end
+            end
+        end)
+        provider.stream_message, roles.directory = original, directory
+        os.remove(dir .. '/role_translator.json')
+        os.remove(dir)
+        assert(ok, err)
+    end)
+
     spec.it('asks for one coding ID across specialties and skips prompt generation', function()
         local calls = 0
         local query = 'Diagnose a flaky deployment on a new platform'
@@ -65,6 +108,44 @@ spec.describe('role selection', function()
         spec.nil_value(s:find('CodeExplore'))
         spec.contains(s,'verified')
         spec.equal(roles.select('继续',general,dir).id,'general')
+    end)
+
+    spec.it('delegates timeouts and cancellation to the provider for both role requests', function()
+        local original, directory, timer = provider.stream_message, roles.directory, package.loaded.xtimer
+        local pending, deadline, selected
+        local function stop() return false end
+        roles.directory = function() return dir end
+        package.loaded.xtimer = {
+            inited = function() return true end,
+            add = function(ms, fn)
+                deadline = {ms = ms, fire = fn}
+                return {del = function() deadline = nil end}
+            end,
+        }
+        provider.stream_message = function(_, params, cb)
+            pending = {params = params, cb = cb}
+        end
+        local ok, err = pcall(function()
+            coroutine.wrap(function()
+                local _, role = roles.prepare(sys, {}, '离婚财产如何分', nil, stop)
+                selected = role
+            end)()
+            for _, text in ipairs({'legal', 'Explain applicable laws and cite reliable sources.'}) do
+                local request = assert(pending)
+                pending = nil
+                if deadline and deadline.ms <= 20000 then deadline.fire() end
+                spec.nil_value(selected)
+                spec.nil_value(deadline)
+                spec.equal(request.params.should_stop, stop)
+                request.cb.on_done({message = {content = text}})
+            end
+            spec.equal(selected.id, 'legal')
+            spec.contains(selected.prompt, 'applicable laws')
+        end)
+        provider.stream_message, roles.directory, package.loaded.xtimer = original, directory, timer
+        os.remove(dir .. '/role_legal.json')
+        os.remove(dir)
+        assert(ok, err)
     end)
 
     spec.it('creates once, reloads on disk and keeps the router isolated', function()

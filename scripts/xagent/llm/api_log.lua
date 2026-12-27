@@ -184,7 +184,11 @@ function M.finish(rec, result)
     local names = {}
     for _, t in ipairs(tools) do names[#names + 1] = t.name end
     rec.tool_calls = (#names > 0) and table.concat(names, ', ') or nil
-    rec.usage = result.usage
+    -- Keep per-request counters independent of downstream usage aggregation.
+    if result.usage then
+        rec.usage = {}
+        for key, value in pairs(result.usage) do rec.usage[key] = value end
+    end
     rec.stop_reason = result.stop_reason
     rec.done = true
     rec.ok = true

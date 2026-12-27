@@ -23,6 +23,10 @@ local DEFAULT_MAX_TOKENS = 4096
 -- 32000 is safe for current Opus/Sonnet; override per-call via opts.max_tokens_ceiling.
 M.MAX_TOKENS_CEILING = 32000
 
+function M.next_output_limit(limit, ceiling)
+    return math.min(limit * 2, ceiling or M.MAX_TOKENS_CEILING)
+end
+
 -- One streaming turn. Streams text out via on_text; returns (result, err).
 local function stream_turn(cfg, params, on_text, on_tool_use_start, on_stream_retry)
     return async.await(function(resolve)
@@ -169,7 +173,7 @@ function M.run(opts)
             else
                 -- The discarded attempt was still billed.
                 tokens.add_usage(total, result.usage)
-                local new_max = math.min(eff_max * 2, ceiling)
+                local new_max = M.next_output_limit(eff_max, ceiling)
                 emit({ type = 'truncated_retry', from = eff_max, to = new_max, turn = turn })
                 eff_max = new_max
             end
