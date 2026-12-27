@@ -1,5 +1,30 @@
--- Build one level of the workspace tree from xutils.list_dir entries.
+local fs = dofile('scripts/core/share/xfs.lua')
+local xpath = dofile('scripts/core/share/xpath.lua')
+local xutils = require('xutils')
 local M = {}
+
+-- Share the desktop GUI's preference without changing the process directory.
+local directory = fs.home():gsub('[/\\]+$', '') .. '/.xagent'
+local file = directory .. '/cwd'
+
+function M.is_workspace(path)
+    local stat = xpath.is_absolute(path) and not path:find('[%z%c]') and xutils.stat(path)
+    return stat and stat.type == 'directory'
+end
+
+function M.load_last(filename)
+    local path = fs.read_file(filename or file)
+    if path then path = path:gsub('[\r\n]+$', '') end
+    return M.is_workspace(path) and path or xutils.cwd()
+end
+
+function M.save_last(path, filename)
+    if not M.is_workspace(path) then return end
+    if not xutils.mkdir_p(filename and xpath.dirname(filename) or directory) then return end
+    return fs.write_file(filename or file, path)
+end
+
+-- Build one level of the workspace tree from xutils.list_dir entries.
 local windows = package.config:sub(1, 1) == '\\'
 
 local function ordered(left, right)

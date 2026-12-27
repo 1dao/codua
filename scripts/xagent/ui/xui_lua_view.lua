@@ -525,7 +525,7 @@ function View:insert_starter(action)
     end
 end
 
-function M.open(xui, items, profiles, session_token, self_test, native_theme, settings)
+function M.open(xui, items, profiles, session_token, self_test, native_theme, settings, workspace)
     local selection_color = xutils.get_config('XUI_TEXT_SELECTION_COLOR')
     if selection_color == '' then selection_color = nil end
     if selection_color then
@@ -546,7 +546,7 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     apply_selection_color()
     local ids = native_theme and native_ids or lua_ids
     local view = setmetatable({window = window, profiles = profiles, profile = 1, busy = false,
-        session_token = session_token, token = 'new', self_test = self_test, workspace = xutils.cwd(),
+        session_token = session_token, token = 'new', self_test = self_test, workspace = workspace or xutils.cwd(),
         native_layout = native_theme ~= nil, ids = ids,
         turns = {}, unread = {}, drafts = {},
         transcript_generation = 0, transcript_blocks = setmetatable({}, {__mode = 'k'})}, View)

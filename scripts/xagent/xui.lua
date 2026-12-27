@@ -15,6 +15,7 @@ local rich_text = require('xagent.ui.xui_rich_text')
 local system_prompt = require('xagent.context.system_prompt')
 local tokens = require('xagent.context.tokens')
 local xutils = require('xutils')
+local workspace_directory = require('xagent.ui.workspace_directory')
 
 local window, network_started
 local stream_interval_ms = 150
@@ -366,13 +367,13 @@ end
 local function handle_request(token, action, profile_index, prompt)
     local profile = window.profiles[tonumber(profile_index)]
     if action == 'workspace' then
-        local stat = xpath.is_absolute(prompt) and not prompt:find('[%z%c]') and xutils.stat(prompt)
-        if not stat or stat.type ~= 'directory' then
+        if not workspace_directory.is_workspace(prompt) then
             if window.parallel and window.current then show_current('无法打开所选目录。')
             else reply(window.current or new_entry(window.cwd()), 'idle', '无法打开所选目录。') end
             return
         end
         window.default_cwd = prompt
+        if not window.test then workspace_directory.save_last(prompt) end
         window.current = new_entry(prompt)
         reply(window.current, 'idle', nil, {request_token = token, resolved = 'new'})
         ensure_workspace(window.current, profile)
@@ -388,6 +389,7 @@ local function handle_request(token, action, profile_index, prompt)
     end
     if action == 'open' then
         window.current = entry
+        if token ~= 'new' and not window.test then workspace_directory.save_last(entry.session.cwd) end
         window.unread[token] = nil
         show_current()
         refresh_history()
@@ -499,6 +501,7 @@ local function init()
     window.tools = require('xagent.ui.xui_tools').new()
     local test_mode = xutils.get_config('XUI_SELF_TEST')
     window.test = test_mode == '1' or test_mode == 'chat'
+    if not window.test then window.default_cwd = workspace_directory.load_last() end
     if window.test then window.test_deadline = xtimer.now_ms() + 20000 end
     local function connect_startup_workspace()
         local selected = profiles[1]
@@ -510,7 +513,7 @@ local function init()
         local settings = use_layout and require('xagent.ui.xui_settings')
         local view = require('xagent.ui.xui_lua_view').open(xui, items, profiles, session_token, window.test,
             use_layout and (theme and theme ~= '' and theme or 'classic') or nil,
-            settings and function(fields) return settings.request(window, fields) end)
+            settings and function(fields) return settings.request(window, fields) end, window.default_cwd)
         view.on_model_change = function()
             if window.current then window.current.session.vision_disabled = nil end
         end
