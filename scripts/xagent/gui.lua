@@ -701,7 +701,12 @@ local function handle_slash(text)
     if not orig_cmd then return false end
     local cmd = orig_cmd:lower()
     local tab = T()
-    if cmd == 'compact' then
+    if cmd == 'role' then
+        if rest:find('%s') then return false end
+        tab.input = ''
+        add(tab, 'system', require('xagent.context.roles').command(tab.sess, rest))
+        return true
+    elseif cmd == 'compact' then
         tab.input = ''; tab.busy = true; tab.status = '压缩中…'; tab.cur = nil
         local sess = tab.sess
         local handler = make_on_event(tab, sess)
@@ -1394,6 +1399,7 @@ end
 local function slash_items()
     local items = {
         { name = 'compact', desc = '压缩上下文' },
+        { name = 'role', desc = '查看或切换角色（auto/coding/general/角色 ID）' },
         { name = 'context', desc = '查看上下文用量' },
         { name = 'mcp',     desc = '查看/管理 MCP 服务器（add/remove/reload）' },
         { name = 'new',     desc = '新会话' },

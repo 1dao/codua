@@ -209,6 +209,9 @@ local function ensure_workspace(entry, profile)
 end
 
 local function turn_status(entry, status)
+    if entry.session.active_role then
+        status = (status or '') .. ' · 角色 ' .. entry.session.active_role.id
+    end
     local ratio = window.cache_hits[entry.session.id]
     if ratio == nil then return status end
     local hit = string.format('本轮缓存命中 %d%%', math.floor(ratio * 100 + 0.5))
@@ -274,6 +277,8 @@ local function finish_turn(turn, ok, result)
     if window.parallel then refresh_history() end
 end
 
+local turn_log = require('xagent.core.turn_log')
+
 local function run_turn(turn)
     turn.started = true
     local co = coroutine.create(function()
@@ -301,6 +306,7 @@ local function run_turn(turn)
                 turn.dirty = true
             end, true)
         end)
+        if not ok then turn_log.write(current, 0, 'stop', 'exception', result) end
         finish_turn(turn, ok, result)
     end)
     assert(coroutine.resume(co))
@@ -308,6 +314,11 @@ end
 
 local function start_turn(entry, profile, prompt)
     local current = entry.session
+    if type(prompt) == 'string' and (prompt == '/role' or prompt:match('^/role%s+[%w_]*$')) then
+        local rest = prompt:match('^/role%s+([%w_]*)$') or ''
+        reply(entry, 'sent', require('xagent.context.roles').command(current, rest), {request_token=entry.token})
+        return
+    end
     local request_token = entry.token
     if window.parallel and entry.token == 'new' then
         entry.token = session_token(current.id)
@@ -316,7 +327,12 @@ local function start_turn(entry, profile, prompt)
     end
     current:set_model(profile)
     current.max_tokens, current.cancelled = 4096, nil
+    local forced
+    if type(prompt) == 'string' then
+        prompt, forced = require('xagent.context.roles').split(prompt)
+    end
     current:add_user(prompt, type(prompt) == 'table')
+    current.turn_role = forced
     if window.unsaved[entry.token] then
         entry.item.title = current.title or label(type(prompt) == 'string' and prompt or '[图片]', entry.item.title)
     end
@@ -434,6 +450,7 @@ local function update()
     if window.ui:take_cancel() and window.current then
         local turn = window.turns[window.current.token]
         if turn then
+            turn_log.write(turn.entry.session, 0, 'cancel_requested', 'user_stop')
             turn.entry.session.cancelled = true
             turn.status, turn.dirty = '正在停止，等待当前模型请求结束…', true
         end
@@ -534,7 +551,10 @@ local function uninit()
     if window then window.closing = true end
     oauth_login.cancel()
     if window then
-        for _, turn in pairs(window.turns) do turn.entry.session.cancelled = true end
+        for _, turn in pairs(window.turns) do
+            turn_log.write(turn.entry.session, 0, 'cancel_requested', 'window_closed')
+            turn.entry.session.cancelled = true
+        end
     end
     if window and window.ui then window.ui:close() end
     if window and window.tools then window.tools:shutdown()

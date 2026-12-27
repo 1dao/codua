@@ -157,6 +157,10 @@ end
 
 -- content: a plain string, or an array of content blocks (e.g. image + text).
 function Session:add_user(content, preserve_images)
+    self.turn_role = nil
+    if type(content) == 'string' and require('xagent.context.system_prompt').is_desktop(self.system) then
+        content, self.turn_role = require('xagent.context.roles').split(content)
+    end
     self.messages[#self.messages + 1] = { role = 'user', content = content }
     self.transcript[#self.transcript + 1] = archive_message(self.messages[#self.messages], preserve_images)
     return self
@@ -347,7 +351,11 @@ function Session:run(on_event, auto_title)
     local fallback = self.title
     local title_prompt = first_turn and fallback ~= '[图片]' and fallback
     local done
-    local system = memory.prepare(self.system, self.cwd, memory.query(self.transcript), self.cfg)
+    local query = memory.query(self.transcript)
+    local base, role, routing_usage = require('xagent.context.roles').prepare(
+        self.system, self.cfg, query, self.active_role, function() return self.cancelled end, self.turn_role or self.role_override)
+    self.active_role = role
+    local system = memory.prepare(base, self.cwd, query, self.cfg)
     -- Usage anchors describe the entire request, including its selected memory.
     -- A changed selection invalidates the old input count before compaction.
     if self.request_system ~= system then self.last_usage, self.usage_anchor_index = nil, nil end
@@ -356,6 +364,7 @@ function Session:run(on_event, auto_title)
 
     local res = loop.run({
         session = self,
+        routing_usage = routing_usage,
         cfg = self.cfg,
         messages = self.messages,
         system = system,

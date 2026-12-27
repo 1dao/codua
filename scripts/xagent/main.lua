@@ -182,6 +182,11 @@ local function __init()
         local sys = system_prompt.build({ cwd = cwd,
             project_md = project_md.load(cwd),
             mcp_instructions = require('xagent.mcp.registry').instructions() })
+        local roles = require('xagent.context.roles')
+        local role, routing_usage, forced
+        prompt, forced = roles.split(prompt)
+        sys, role, routing_usage = roles.prepare(sys, cfg, prompt, nil, nil, forced)
+        if role then out('[role] ' .. role.id .. '\n') end
         local rem = skills.reminder()
         if rem ~= '' then sys = sys .. '\n\n' .. rem end
         sys = require('xagent.context.memory').prepare(sys, cwd, prompt, cfg)
@@ -192,6 +197,7 @@ local function __init()
         out('\27[1m> ' .. prompt .. '\27[0m\n\n')
 
         local res = loop.run({
+            routing_usage = routing_usage,
             cfg = cfg,
             messages = messages,
             system = sys,

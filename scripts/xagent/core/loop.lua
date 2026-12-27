@@ -82,6 +82,7 @@ function M.run(opts)
 
     -- Summed over every request this turn (input/output and the cache counters).
     local total = { input_tokens = 0, output_tokens = 0 }
+    tokens.add_usage(total, opts.routing_usage)
     -- Anchor the token estimate on the model's real usage: after each turn the
     -- newest response gives an exact count up to the assistant message; the only
     -- tokens we estimate are tool_result turns appended afterward.

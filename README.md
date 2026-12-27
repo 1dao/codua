@@ -19,6 +19,12 @@ Codua is a desktop coding assistant built on Lua and xnet. It streams responses,
 - **Extend the toolset with MCP.** Codua loads servers from the workspace's `.mcp.json` or the user's `~/.xagent/mcp.json`. It supports stdio, HTTP, and SSE and can call server tools and read resources.
 - **Configure multiple models in one client.** Set the endpoint, authentication, and proxy per model. Codua supports Anthropic Messages, OpenAI Chat Completions, and OpenAI Responses.
 
+### Automatic roles
+
+In either desktop UI, use `/role` to list roles, `/role coding`, `/role general` or `/role <id>` to pin a role for the session, and `/role auto` to resume automatic selection. These commands run locally. For a single CLI question, prefix it with `/role coding` or another role ID.
+
+Auto mode checks coding terms, short follow-ups and saved keywords locally. On a local miss, a separate request identifies the role from the question. Only a missing role requires another request to generate a reusable prompt from the role ID alone. Neither request includes the role catalog, project context, history or tools. Inspect, edit or remove generated profiles under `~/.xagent/roles/role_<id>.json`. Profiles apply across projects and change prompt guidance only. Existing tool permissions still apply. Pin a role to skip classification requests.
+
 ## Get the source
 
 Run the build and launch commands from the repository root. Assets, scripts, and local configuration are resolved relative to the working directory.
