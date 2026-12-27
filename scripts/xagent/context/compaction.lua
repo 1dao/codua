@@ -33,7 +33,7 @@ local DESIRED_TAIL_COUNT           = 8
 -- tools (TodoWrite) and small notes (MemoryWrite) are intentionally excluded.
 local COMPACTABLE_TOOLS = {
     Read = true, Grep = true, Glob = true, Bash = true, Edit = true,
-    Write = true, MultiEdit = true, WebFetch = true, LS = true,
+    Write = true, MultiEdit = true, WebFetch = true, WebSearch = true, LS = true,
 }
 
 local consecutive_failures = 0
@@ -76,8 +76,8 @@ local function build_tool_name_map(messages)
         if is_blocks(m.content) then
             for _, b in ipairs(m.content) do
                 if b.type == 'tool_use' and b.id then map[b.id] = b.name end
-                if b.name == 'WebFetch' and b.id and type(b.input) == 'table' then
-                    prompts[b.id] = b.input.prompt
+                if (b.name == 'WebFetch' or b.name == 'WebSearch') and b.id and type(b.input) == 'table' then
+                    prompts[b.id] = b.input.prompt or b.input.query
                 end
             end
         end
@@ -115,18 +115,20 @@ local function micro_compact_message(message, name_map, compacted_ids, prompts)
     local changed = false
     local next_content = {}
     for _, b in ipairs(message.content) do
+        local tool = name_map[b.tool_use_id]
+        local web_result = tool == 'WebFetch' or tool == 'WebSearch'
         if b.type == 'image' then
             next_content[#next_content + 1] = { type = 'text', text = '[image]' }
             changed = true
         elseif b.type == 'tool_result' and type(b.content) == 'string'
                and COMPACTABLE_TOOLS[name_map[b.tool_use_id] or '']
                and b.content ~= M.OLD_TOOL_RESULT_PLACEHOLDER
-               and not (name_map[b.tool_use_id] == 'WebFetch' and
+               and not (web_result and
                    (#b.content <= 1600 or b.content:sub(1, #web_marker) == web_marker)) then
             local nb = {}
             for k, v in pairs(b) do nb[k] = v end
             nb.content = M.OLD_TOOL_RESULT_PLACEHOLDER
-            if name_map[b.tool_use_id] == 'WebFetch' then
+            if web_result then
                 nb.content = web_marker .. '\n' .. require('xagent.tools.web_content').excerpt(
                     b.content, prompts[b.tool_use_id])
             end

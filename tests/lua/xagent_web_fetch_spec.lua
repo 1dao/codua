@@ -11,6 +11,31 @@ local web_fetch = require('xagent.tools.web_fetch')
 
 local function md(html, base) return html_md.convert(html, base).markdown end
 
+spec.describe('WebFetch article images', function()
+    local function article(tag)
+        return web_fetch.render('<main><h2>Benchmarks</h2>' .. tag .. '</main>',
+            {url='https://example.org/doc/intro', content_type='text/html'})
+    end
+    local token = 'b64' .. string.rep('A+/9', 20) .. '='
+
+    spec.it('rejects opaque lazy identifiers and retains the caption and dimensions', function()
+        local result = article('<img data-src="' .. token .. '" img_width="640" img_height="627" alt="Latency">')
+        spec.contains(result, 'Image unavailable')
+        spec.contains(result, 'Latency | 640x627 | Benchmarks')
+        spec.truthy(not result:find(token, 1, true))
+    end)
+
+    spec.it('falls back to a real src and handles lazy, relative and CDN links', function()
+        local result = article('<img data-src="' .. token .. '" src="../plot.png" width="800" height="450" title="Timings">')
+        spec.contains(result, 'Timings | 800x450 | Benchmarks')
+        spec.contains(article('<p><strong>Latency</strong></p><p><img src="/plot.png"></p>'), '![Latency]')
+        spec.contains(result, 'https://example.org/plot.png')
+        spec.contains(article('<img data-original="//cdn.example.org/plot.png">'), 'https://cdn.example.org/plot.png')
+        spec.contains(article('<img data-src="charts/x.png">'), 'https://example.org/doc/charts/x.png')
+        spec.truthy(not article('<img src="icon.png" width="16">'):find('icon.png', 1, true))
+    end)
+end)
+
 spec.describe('html_md.convert', function()
     spec.it('renders headings, paragraphs and inline marks', function()
         local out = md('<h2>Title</h2><p>Some <b>bold</b> and <code>x = 1</code> text.</p>')
@@ -290,7 +315,7 @@ spec.describe('web_fetch.render', function()
 end)
 
 spec.describe('WebFetch search fallback', function()
-    local function run(url, first, second)
+    local function run(url, first, second, question, image, search_input)
         local calls = {}
         local env = setmetatable({ dofile = function(path)
             if not path:find('xhttp_client.lua', 1, true) then return dofile(path) end
@@ -298,14 +323,108 @@ spec.describe('WebFetch search fallback', function()
                 calls[#calls + 1] = target
                 local body = ({first, second})[#calls]
                 if not body then return cb('offline') end
-                cb(nil, { status = 200, headers = { ['content-type'] = 'text/html' }, body = body })
+                cb(nil, { status = 200, headers = { ['content-type'] = image and 'image/png' or 'text/html' }, body = body })
             end }
         end }, { __index = _G })
         local tool = assert(loadfile('scripts/xagent/tools/web_fetch.lua', 't', env))()
-        local result = coroutine.wrap(function() return tool.call({ url = url }) end)()
-        return result, calls
+        if search_input then
+            local fetch = tool
+            env.require = function(name)
+                if name == 'xagent.tools.web_fetch' then return fetch end
+                return require(name)
+            end
+            tool = assert(loadfile('scripts/xagent/tools/web_search.lua', 't', env))()
+        end
+        local state = question and require('xagent.tools.web_research').new({role='user', content=question})
+        local input, shown = search_input or {url = url, view_image = image}, nil
+        local result = coroutine.wrap(function()
+            local ctx = {tool_registry = {find = function() return tool end}}
+            local blocks = {{type='tool_use', id='search', name=tool.name, input=input}}
+            local results = require('xagent.core.tools_run').run(blocks, ctx, function(ev)
+                if ev.type == 'tool_use' then shown = ev.input.url end
+            end, nil, state)
+            if search_input and state then require('xagent.tools.web_content').checkpoint(state, blocks, results) end
+            return results
+        end)()
+        spec.equal(input.url, url)
+        return result[1], calls, shown, result
     end
     local page = '<h3><a href="https://example.org/">Lua</a></h3><p>Manual</p>'
+
+    spec.it('encodes only the public query, limits results and shares research checkpoints', function()
+        local query = {query='中 C++&x#', limit=1}
+        local result, calls = run(nil, page .. '<h3><a href="https://other.org/">Other</a></h3>',
+            nil, '查一下这个私有问题', nil, query)
+        spec.equal(calls[1], 'https://cn.bing.com/search?q=%E4%B8%AD%20C%2B%2B%26x%23')
+        spec.contains(result.content, '[WebSearch | cn.bing.com')
+        spec.truthy(not result.content:find('%E4%B8%AD', 1, true))
+        spec.contains(result.content, '1. Lua')
+        spec.truthy(not result.content:find('Other'))
+        spec.contains(result.content, '[Research progress]')
+        spec.contains(result.content, '[Research check]')
+    end)
+
+    spec.it('reports a verification wall instead of returning it as search evidence', function()
+        local body = '<title>访问异常页面</title><p>请输入验证码以便正常访问</p>'
+        local result, calls = run(nil, body, nil, '查询资料', nil, {query='Lua', engine='360'})
+        spec.equal(calls[1], 'https://www.so.com/s?q=Lua')
+        spec.truthy(result.is_error)
+        spec.contains(result.content, '[blocked]')
+    end)
+
+    spec.it('supports optional engine selection, fallback and strict null defaults', function()
+        local result, calls = run(nil, false, page, '查找资料', nil, {query='Lua', engine='baidu'})
+        spec.equal(calls[1], 'https://www.baidu.com/s?wd=Lua')
+        spec.equal(calls[2], 'https://cn.bing.com/search?q=Lua')
+        spec.contains(result.content, 'using Bing')
+        local null = require('xutils').json_null
+        local _, defaults = run(nil, page, nil, 'Find documentation', nil, {query='Lua', engine=null, limit=null})
+        spec.equal(defaults[1], 'https://www.bing.com/search?q=Lua')
+        for _, input in ipairs({{query=' '}, {query='x', limit=21}, {query='x', engine='bad'}}) do
+            local bad, attempted = run(nil, page, nil, nil, nil, input)
+            spec.truthy(bad.is_error)
+            spec.equal(#attempted, 0)
+        end
+    end)
+
+    spec.it('keeps the fifth weak hit and stops at twenty across two result pages', function()
+        local rows = {}
+        for i = 1, 23 do
+            rows[i] = ('<h3><a href="https://example.org/%d">%s</a></h3><p>Notes</p>'):format(
+                i, i == 5 and 'Regional chart' or 'Annual admission statistics')
+        end
+        local path = '/search?q=annual+admission+statistics'
+        local first = table.concat(rows, '', 1, 10) .. '<a class="sb_pagN" href="' .. path .. '&amp;first=11">Next</a>'
+        local url = 'https://www.bing.com' .. path
+        local r, calls = run(url, first, table.concat(rows, '', 11))
+        spec.equal(#calls, 2)
+        spec.contains(r.content, '5. Regional chart [low relevance]')
+        spec.contains(r.content, '20. Annual')
+        spec.truthy(not r.content:find('21. Annual', 1, true))
+        local partial = run(url, first, false)
+        spec.contains(partial.content, '10. Annual')
+        local _, safe = run(url, first:gsub('href="/', 'href="https://elsewhere.test/'), page)
+        spec.equal(#safe, 1)
+    end)
+
+    spec.it('lists article images and sends a selected image via the normal multimodal path', function()
+        local url = 'https://example.org/chart.png'
+        local doc = web_fetch.render('<main><p>Report</p><img data-src="/chart.png" alt="Chart"></main>',
+            {url='https://example.org/report', content_type='text/html'})
+        spec.contains(doc, url)
+        local png = '\137PNG\r\n\26\nfixture'
+        local _, _, _, blocks = run(url, png, nil, 'Read chart', true)
+        spec.equal(blocks[1].type, 'tool_result')
+        spec.equal(blocks[2].type, 'image')
+        local messages = {{role='user', content=blocks}}
+        local encoded = 'data:image/png;base64,' .. require('xutils').base64_encode(png)
+        for _, codec in ipairs({'openai', 'responses'}) do
+            local wire = require('xagent.llm.' .. codec).convert_messages(messages, nil, {})
+            spec.contains(require('xutils').json_pack(wire), encoded)
+        end
+        local invalid = run(url, 'bad', nil, 'Read chart', true)
+        spec.truthy(invalid.is_error)
+    end)
 
     spec.it('retries blocked Baidu and failed Google searches with only the encoded query', function()
         for _, case in ipairs({
@@ -316,15 +435,43 @@ spec.describe('WebFetch search fallback', function()
             local result, calls = run(case[1], case[2], page)
             spec.equal(#calls, 2)
             spec.equal(calls[2], 'https://www.bing.com/search?q=C%2B%2B+Lua')
-            spec.equal(result.is_error, false)
+            spec.truthy(not result.is_error)
             spec.contains(result.content, 'using Bing')
             spec.contains(result.content, 'https://example.org/')
         end
     end)
 
+    spec.it('selects Bing from the current question without rewriting the encoded query', function()
+        local zh = '%E4%B8%8A%E6%B5%B7'
+        for _, case in ipairs({
+            {'查一下 Lua 手册', 'Lua', 'cn'},
+            {'Find the admission rate for 上海', zh, 'www'},
+            {{{type='image'}, {type='text', text='查詢資料'}}, 'Lua', 'cn'},
+            {{{type='text', text='Find the manual'}, {type='text', text='技能提示'}}, zh, 'www'},
+            {'日本語の資料', zh, 'www'},
+            {nil, zh, 'cn'},
+        }) do
+            local result, calls = run('https://www.baidu.com/s?wd=' .. case[2], false, page, case[1])
+            spec.equal(calls[2], 'https://' .. case[3] .. '.bing.com/search?q=' .. case[2])
+            spec.contains(result.content, case[3] .. '.bing.com')
+        end
+    end)
+
+    spec.it('shows the routed Bing URL and preserves parameters and explicit choices', function()
+        local tail = '/search?first=11&q=C%2B%2B+Lua&form=test'
+        for _, case in ipairs({
+            {'查一下 Lua', 'www', 'cn'}, {'Search for Lua', 'cn', 'www'},
+            {'请用必应国际版搜索', 'cn', 'www'}, {'Use cn.bing.com', 'www', 'cn'},
+        }) do
+            local _, calls, shown = run('https://' .. case[2] .. '.bing.com' .. tail, page, nil, case[1])
+            spec.equal(calls[1], 'https://' .. case[3] .. '.bing.com' .. tail)
+            spec.equal(shown, calls[1])
+        end
+    end)
+
     spec.it('leaves successful searches and unrelated failures alone', function()
         local result, calls = run('https://www.google.com/search?q=Lua', page)
-        spec.equal(result.is_error, false)
+        spec.truthy(not result.is_error)
         spec.equal(#calls, 1)
         for _, url in ipairs({'https://baike.baidu.com/item/x?wd=x', 'https://www.bing.com/search?q=x',
             'https://google.com/search?other=x', 'https://example.org/search?q=x'}) do

@@ -7,6 +7,24 @@ local function event(decoder, kind, value)
     decoder:on_sse(kind, json.json_pack(value))
 end
 spec.describe('Responses codec', function()
+    spec.it('exposes WebSearch alongside WebFetch in the XUI workspace and strict request', function()
+        local tools = require('xagent.ui.xui_tools').new()
+        tools.start = function() end -- no external MCP connections
+        local registry = tools:ensure_workspace('.').registry
+        spec.truthy(registry.find('WebFetch'))
+        spec.truthy(registry.find('WebSearch').is_read_only())
+        local request = codec.build_request({auth_type='chatgpt'}, {tools=registry.to_api_params()})
+        local search
+        for _, tool in ipairs(json.json_unpack(request.body).tools) do
+            if tool.name == 'WebSearch' then search = tool end
+        end
+        spec.truthy(search and search.strict)
+        spec.equal(table.concat(search.parameters.required, ','), 'engine,limit,query')
+        spec.equal(search.parameters.properties.engine.anyOf[2].type, 'null')
+        spec.equal(search.parameters.properties.limit.anyOf[1].maximum, 20)
+        spec.equal(search.parameters.properties.limit.anyOf[2].type, 'null')
+    end)
+
     spec.it('separates opted-in and non-strict schemas in the same request', function()
         local fetch = require('xagent.tools.web_fetch')
         local tools = {
@@ -16,7 +34,7 @@ spec.describe('Responses codec', function()
         local body = json.json_unpack(codec.build_request({ auth_type = 'chatgpt' }, { tools = tools }).body)
         local schema = body.tools[1].parameters
         spec.equal(body.tools[1].strict, true)
-        spec.equal(table.concat(schema.required, ','), 'offset,prompt,url')
+        spec.equal(table.concat(schema.required, ','), 'offset,prompt,url,view_image')
         spec.equal(schema.properties.offset.anyOf[1].minimum, 0)
         spec.equal(schema.properties.offset.anyOf[2].type, 'null')
         spec.equal(body.tools[2].strict, false)

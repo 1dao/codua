@@ -247,6 +247,8 @@ local function finish_turn(turn, ok, result)
         status = '已停止。'
     elseif not ok or not result or result.stop_reason == 'error' then
         status = request_error_status(turn.error or (not ok and result), turn.profile.api_key)
+    elseif turn.vision_rejected then
+        status = '回复完成。当前模型不支持图片输入，本次使用纯文本。'
     else status = '回复完成。' end
 
     local resolved = current:save(window.history_dir) and session_token(current.id)
@@ -286,6 +288,9 @@ local function run_turn(turn)
                 if event.type == 'text' and type(event.text) == 'string' then
                     turn.partial = turn.partial .. event.text
                     turn.status = '正在生成…'
+                elseif event.type == 'vision_rejected' then
+                    turn.vision_rejected = true
+                    turn.status = '当前模型不支持图片输入，正在用纯文本重试…'
                 elseif event.type == 'truncated_retry' or event.type == 'assistant' then
                     turn.partial = ''
                 elseif event.type == 'compact_start' then
@@ -309,7 +314,8 @@ local function start_turn(entry, profile, prompt)
         entry.item = {id = current.id, cwd = current.cwd, title = entry.item.title}
         window.unsaved[entry.token] = entry
     end
-    current.cfg, current.max_tokens, current.cancelled = profile, 4096, nil
+    current:set_model(profile)
+    current.max_tokens, current.cancelled = 4096, nil
     current:add_user(prompt, type(prompt) == 'table')
     if window.unsaved[entry.token] then
         entry.item.title = current.title or label(type(prompt) == 'string' and prompt or '[图片]', entry.item.title)
@@ -488,6 +494,9 @@ local function init()
         local view = require('xagent.ui.xui_lua_view').open(xui, items, profiles, session_token, window.test,
             use_layout and (theme and theme ~= '' and theme or 'classic') or nil,
             settings and function(fields) return settings.request(window, fields) end)
+        view.on_model_change = function()
+            if window.current then window.current.session.vision_disabled = nil end
+        end
         window.ui = view
         window.reply = function(_, item, current, state)
             return view:receive(item, current, state)

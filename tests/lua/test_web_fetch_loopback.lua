@@ -27,6 +27,25 @@ local function check()
     local raw = fetch.call(input)
     assert(not raw.is_error and raw.content:find('truncated', 1, true))
     assert(requests == 2, 'challenge must not be cached; valid body should be reused')
+    local runner = require('xagent.core.tools_run')
+    local web = require('xagent.tools.web_content')
+    local research = require('xagent.tools.web_research')
+    local state = research.new()
+    local ctx = { tool_registry = { find = function(name)
+        if name == 'WebFetch' then return fetch end
+        return { call = function() return { content = 'other tool' } end }
+    end } }
+    local calls = {
+        { type = 'tool_use', name = 'WebFetch', input = input, id = 'a' },
+        { type = 'tool_use', name = 'WebFetch', input = input, id = 'b' },
+        { type = 'tool_use', name = 'Read', input = {}, id = 'c' },
+    }
+    local results = runner.run(calls, ctx, nil, nil, state)
+    web.checkpoint(state, calls, results)
+    assert(#results == 3 and not results[1].is_error, results[1].content)
+    assert(results[2].tool_use_id == 'b' and results[2].content:find('Research limit'))
+    assert(results[3].content == 'other tool' and state.rounds == 1 and state.idle == 0)
+    assert(not runner.run({calls[1]}, ctx, nil, nil, research.new())[1].is_error)
 end
 
 return {

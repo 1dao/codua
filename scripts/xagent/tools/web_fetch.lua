@@ -7,8 +7,9 @@
 local web = require('xagent.tools.web_content')
 
 local async = dofile('scripts/core/share/xasync.lua')
-local text = dofile('scripts/core/share/xtext.lua')
 local httpc = dofile('scripts/core/share/xhttp_client.lua')
+local search = require('xagent.tools.web_search')
+local text = dofile('scripts/core/share/xtext.lua')
 local html_md = require('xagent.tools.html_md')
 local json_null = require('xutils').json_null
 
@@ -18,9 +19,9 @@ local MAX_OUTPUT = 16000
 -- The table of contents rides along on a first read of a page that does not
 -- fit, so the model can pick the section to read next.
 local MAX_TOC = 4000
-local UA = 'Mozilla/5.0 (compatible; xagent/0.1)'
-
 local M = {}
+
+local UA = 'Mozilla/5.0 (compatible; xagent/0.1)'
 
 -- Reading a big page takes several calls (#anchor, then offset=…), and a slow
 -- host can take a minute per download (lua.org's 364KB manual from here), so
@@ -53,6 +54,90 @@ local function cached_get(url)
     return err, resp
 end
 
+-- Follow at most one same-endpoint pagination link. Never follow result URLs
+-- automatically, and keep page one if the second request fails.
+local function next_page(body, url)
+    local endpoint = url:match('^[^?#]+')
+    local function query(link)
+        local q = link:match('[?&]q=([^&#]+)')
+        return q and q:gsub('%%20', '+'):gsub('%%(%x%x)', function(h) return '%' .. h:upper() end)
+    end
+    for tag in body:gmatch('<[aA]%s[^>]+>') do
+        if tag:find('sb_pagN', 1, true) or html_md.attribute(tag, 'rel') == 'next' then
+            local target = html_md.resolve_url(url, html_md.attribute(tag, 'href') or '')
+            if target ~= url and target:match('^[^?#]+') == endpoint and not target:find('[%s%c#]')
+                and query(url) and query(url) == query(target) then
+                local err, resp = cached_get(target)
+                if err then return end
+                local data = resp.body or ''
+                local kind = resp.headers and resp.headers['content-type'] or ''
+                return html_md.to_utf8(data, html_md.charset(data, kind))
+            end
+        end
+    end
+end
+
+
+local function load_page(url)
+    -- The fragment never goes over the wire; it picks the starting anchor.
+    local fetch_url, fragment = url:match('^([^#]*)#(.*)$')
+    fetch_url = fetch_url or url
+    local err, resp = cached_get(fetch_url)
+    if err then
+        return nil, 'Error fetching ' .. url .. ': ' .. tostring(err)
+    end
+    -- HTTP redirects are followed by the client; meta-refresh stubs are not.
+    for _ = 1, 3 do
+        local ctype = (resp.headers and resp.headers['content-type'] or ''):lower()
+        local target = ctype:find('html', 1, true) and html_md.meta_refresh(resp.body or '', fetch_url)
+        if not target or not target:match('^https?://') then break end
+        if web.engine(fetch_url) and (target == fetch_url or not web.engine(target)) then
+            return nil, '[redirect] Search redirected away from results.'
+        end
+        if target == fetch_url then break end
+        local e2, r2 = cached_get(target)
+        if e2 then return nil, 'Error fetching ' .. target .. ': ' .. e2 end
+        fetch_url, resp = target, r2
+    end
+
+    return resp, fetch_url, fragment
+end
+
+local function invalidate(url)
+    for i = #cache, 1, -1 do
+        if cache[i].url == url then table.remove(cache, i) end
+    end
+end
+
+-- Read declarative article data only. Never execute page scripts.
+local function article_data(body)
+    local lower = body:lower()
+    local pos = 1
+    while true do
+        local start, last = lower:find('<script%f[%s>][^>]*>', pos)
+        if not start then return end
+        local close = lower:find('</script', last + 1, true)
+        if not close then return end
+        pos = close + 8
+        local kind = html_md.attribute(lower:sub(start, last), 'type')
+        if kind == 'application/ld+json' and close - last <= 1024 * 1024 then
+            local ok, data = pcall(require('xutils').json_unpack, body:sub(last + 1, close - 1))
+            if ok and type(data) == 'table' then
+                local nodes = data['@graph'] or (data[1] and data) or {data}
+                if type(nodes) == 'table' then
+                    for _, node in ipairs(nodes) do
+                        local text = type(node) == 'table' and node.articleBody
+                        if type(text) == 'string' and text:find('%S') then
+                            return { markdown = text, title = type(node.headline) == 'string' and node.headline,
+                                anchors = {}, headings = html_md.markdown_headings(text) }
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- Build the tool output from a fetched body. Split from `call` so the paging,
 -- anchor and TOC logic is testable without the network.
 --   opts = { url, fragment, offset, status, content_type }
@@ -64,20 +149,33 @@ function M.render(body, opts)
     local ctype = (opts.content_type or ''):lower()
     local is_html = ctype:find('html', 1, true)
         or (ctype == '' and body:sub(1, 512):lower():find('<html', 1, true))
-    local doc
+    local doc, structured
     if is_html then
         body = html_md.to_utf8(body, html_md.charset(body, ctype))
         if auto and engine then
-            local results = web.search(body, opts.url, opts.prompt)
+            local results = web.search(body, opts.url, opts.prompt, opts.research, opts.next_page, opts.limit)
             if results then return text.valid_utf8(results) end
+            if opts.limit then
+                return '[WebSearch] No parseable results from ' .. engine .. '. Try another source.', true
+            end
         end
-        doc = html_md.convert(body, opts.url)
+        doc = html_md.convert(body, opts.url, not engine)
+        if not engine and not doc.markdown:find('%S') then
+            structured = article_data(body)
+            if structured then
+                doc = structured
+            elseif body:lower():find('<script', 1, true) then
+                return '[js_required] No readable HTML or article data. Use an available browser tool ' ..
+                    'to read the rendered page or find another source. Do not infer absence: ' .. opts.url, true
+            end
+        end
     else
         local md = text.valid_utf8(body)
         doc = { markdown = md, anchors = {}, headings = html_md.markdown_headings(md) }
     end
     local md = doc.markdown
     local notes = {}
+    if structured then notes[1] = 'JSON-LD articleBody; verify against the rendered page' end
 
     local start = 0
     local auto_start = 0      -- where a plain first read starts (<main> / <h1>)
@@ -134,6 +232,7 @@ function M.render(body, opts)
         end
     end
     local chunk, next_off, s = html_md.window(md, start, MAX_OUTPUT)
+    if opts.research and not engine then opts.research:page(chunk) end
     local first_read = not explicit and (s == 0 or s == auto_start)
     local lines = {}
     lines[#lines + 1] = string.format('Fetched %s (HTTP %s, %d bytes)%s', opts.url,
@@ -163,73 +262,61 @@ function M.render(body, opts)
     return text.valid_utf8(table.concat(lines, '\n'))
 end
 
-local function bing_fallback(url)
-    local engine = web.engine(url)
-    if engine ~= 'baidu.com' and engine ~= 'google.com' then return end
-    -- Copy only the encoded search term, never tracking parameters or the prompt.
-    local params = '&' .. (url:match('%?([^#]*)') or '')
-    local query = engine == 'google.com' and params:match('&q=([^&]+)')
-    if engine == 'baidu.com' then
-        query = params:match('&wd=([^&]+)') or params:match('&word=([^&]+)')
-    end
-    if query and not query:find('%c') then
-        return 'https://www.bing.com/search?q=' .. query
-    end
-end
-
-local function fetch_once(input)
+local function fetch_once(input, research)
     local url = input.url
-    -- The fragment never goes over the wire; it picks the starting anchor.
-    local fetch_url, fragment = url:match('^([^#]*)#(.*)$')
-    fetch_url = fetch_url or url
-    local err, resp = cached_get(fetch_url)
-    if err then
-        return { content = 'Error fetching ' .. url .. ': ' .. tostring(err), is_error = true }
-    end
-    -- HTTP redirects are followed by the client; meta-refresh stubs are not.
-    for _ = 1, 3 do
-        local ctype = (resp.headers and resp.headers['content-type'] or ''):lower()
-        local target = ctype:find('html', 1, true) and html_md.meta_refresh(resp.body or '', fetch_url)
-        if not target or not target:match('^https?://') then break end
-        if bing_fallback(fetch_url) and (target == fetch_url or not web.engine(target)) then
-            return { content = '[redirect] Search redirected away from results.', is_error = true }
-        end
-        if target == fetch_url then break end
-        local e2, r2 = cached_get(target)
-        if e2 then return { content = 'Error fetching ' .. target .. ': ' .. e2, is_error = true } end
-        fetch_url, resp = target, r2
-    end
+    local resp, fetch_url, fragment = load_page(url)
+    if not resp then return {content = fetch_url, is_error = true} end
 
+    local mime = (resp.headers and resp.headers['content-type'] or ''):lower():match('^image/[%w+.-]+')
+    if input.view_image == true and not mime then
+        return {content = 'No image returned. Use an image URL from the source page, never a guessed URL.', is_error = true}
+    end
+    if mime then
+        local data = resp.body or ''
+        local allowed = { ['image/png'] = '\137PNG\r\n\26\n', ['image/jpeg'] = '\255\216\255',
+            ['image/webp'] = 'RIFF', ['image/gif'] = 'GIF8' }
+        local signature = allowed[mime]
+        if not input.view_image or input.view_image == json_null then
+            return {content = 'Image URL. Use view_image=true with a vision model to inspect it: ' .. url}
+        end
+        if not signature or data:sub(1, #signature) ~= signature or #data > 4 * 1024 * 1024
+            or (mime == 'image/webp' and data:sub(9, 12) ~= 'WEBP') then
+            return {content = 'Unsupported or invalid image, or larger than 4 MiB.', is_error = true}
+        end
+        if research then research:page(data) end
+        return {content = 'Image attached from ' .. url, image = {
+            type = 'image', source = {type = 'base64', media_type = mime, data = require('xutils').base64_encode(data)},
+        }}
+    end
     local content, failed = M.render(resp.body or '', {
-        url = fetch_url, fragment = fragment, offset = input.offset, prompt = input.prompt,
+        url = fetch_url, fragment = fragment, offset = input.offset, prompt = input.prompt, research = research,
+        next_page = next_page, limit = input.limit,
         status = resp.status,
         content_type = resp.headers and resp.headers['content-type'] or '',
     })
-    if failed then
-        for i = #cache, 1, -1 do
-            if cache[i].url == fetch_url then table.remove(cache, i) end
-        end
-    end
+    if failed then invalidate(fetch_url) end
     return { content = content, is_error = failed or false }
+end
+
+local function read(input, research)
+    if research then return research:request(input, web.engine(input.url), fetch_once) end
+    return fetch_once(input)
 end
 
 M.tool = {
     name = 'WebFetch',
     strict = true,
     description =
-        'Fetch a URL over HTTP(S) and return its content as Markdown (headings, ' ..
-        'code blocks, lists, tables kept). Output is capped at 16KB: a `#anchor` ' ..
-        'in the url starts at that element (e.g. ' ..
-        'https://www.lua.org/manual/5.4/manual.html#pdf-string.format); a long ' ..
-        'page ends with the next `offset` to continue and, on the first read, a ' ..
-        'table of sections with their offsets. Use prompt keywords to rank search snippets or locate ' ..
-        'a relevant window in long pages. offset=0 reads raw Markdown. Open original sources to verify snippets. ' ..
-        'Avoid near-duplicate queries across engines. Reuse earlier results unless a new query targets a specific gap.',
+        'Read a supplied or discovered HTTP(S) URL as Markdown. Never guess URLs. Use prompt keywords to locate ' ..
+        'a relevant excerpt, #anchor or offset for a specific section, and the next byte offset for more. ' ..
+        'You can view images. If text lacks the data, inspect a relevant chart via its image URL and view_image=true. ' ..
+        'Cite the source page and distinguish unreadable images from missing evidence.',
     input_schema = {
         type = 'object',
         properties = {
             url = { type = 'string', description = 'The URL to fetch (http or https); may end in #anchor' },
             prompt = { type = 'string', description = 'What to look for in the page' },
+            view_image = { type = 'boolean', description = 'Fetch a selected direct image URL to inspect a chart or table. Do not download every image.' },
             offset = { type = 'integer', minimum = 0, description =
                 'UTF-8 byte offset into the converted page to start reading at (from a ' ..
                 'previous truncated result or its section list). Overrides #anchor.' },
@@ -239,22 +326,24 @@ M.tool = {
     },
     is_read_only = function() return true end,
 
-    call = function(input)
+    call = function(input, _, research)
+        input = search.route_search(input, research)
         local url = input.url
         if type(url) ~= 'string' or not url:match('^https?://') then
             return { content = 'Error: a http(s) url is required', is_error = true }
         end
-        local result = fetch_once(input)
-        if not result.is_error then return result end
-        local fallback = bing_fallback(url)
+        local result, limited = read(input, research)
+        if not result.is_error or limited then return result end
+        local fallback = search.fallback(url, research)
         if not fallback then return result end
 
         -- Offsets and anchors refer to the original page only.
-        local retry = fetch_once({ url = fallback, prompt = input.prompt })
+        local retry = read({ url = fallback, prompt = input.prompt, limit = input.limit }, research)
+        local host = fallback:match('^https://([^/]+)')
         if retry.is_error then
-            retry.content = result.content .. '\nBing fallback failed: ' .. retry.content
+            retry.content = result.content .. '\nBing fallback failed: ' .. host .. ' ' .. retry.content
         else
-            retry.content = retry.content .. '\n[WebFetch fallback: ' .. web.engine(url) .. ' failed; using Bing]'
+            retry.content = retry.content .. '\n[WebFetch fallback: ' .. web.engine(url) .. ' failed; using Bing (' .. host .. ')]'
         end
         return retry
     end,
@@ -262,5 +351,6 @@ M.tool = {
 
 -- Exposed for the offline spec; the registry only reads the tool fields.
 M.tool.render = M.render
+M.tool.route_search = search.route_search
 
 return M.tool

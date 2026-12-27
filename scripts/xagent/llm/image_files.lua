@@ -84,13 +84,15 @@ local function rewrite_images(blocks, visit)
     local out = blocks
     for i, block in ipairs(blocks) do
         local replacement = block
-        if block.type == 'image' and type(block.source) == 'table' and block.source.type == 'base64' then
+        if not visit and block.type == 'image' then
+            replacement = {type='text', text='[Image unavailable: this model rejected image input. Do not infer its contents.]'}
+        elseif block.type == 'image' and type(block.source) == 'table' and block.source.type == 'base64' then
             local source = visit(block.source)
             if source then
                 replacement = {}; for k, v in pairs(block) do replacement[k] = v end
                 replacement.source = source
             end
-        elseif block.type == 'tool_result' then
+        elseif block.type == 'tool_result' or (not visit and block.role == 'user') then
             local content = rewrite_images(block.content, visit)
             if content ~= block.content then
                 replacement = {}; for k, v in pairs(block) do replacement[k] = v end
@@ -103,6 +105,32 @@ local function rewrite_images(blocks, visit)
         end
     end
     return out
+end
+
+function M.vision_rejected(err)
+    if type(err) ~= 'string' then return false end
+    local status = err:match('^HTTP (%d+)')
+    if status and status ~= '400' and status ~= '422' then return false end
+    local msg = err:lower():gsub('[_%-]', ' '):gsub("doesn't", 'does not'):gsub('%s+', ' ')
+    if msg:find('image format') or msg:find('image type') or msg:find('image size')
+        or msg:find('image resolution') or msg:find('image dimensions') or msg:find('image generation')
+        or msg:find('mime') or msg:find('图片格式') or msg:find('图片大小') then return false end
+    for _, phrase in ipairs({
+        'does not support image', 'does not support vision', 'does not support multimodal',
+        'image input is not supported', 'image inputs are not supported', 'images are not supported',
+        'image input not supported', 'image input is unsupported', 'vision is not supported',
+        'does not accept images', 'does not accept image input', 'text only model',
+        'image url is only supported by certain models', 'only supports text input',
+        '模型不支持图片', '模型不支持图像', '模型不支持视觉', '模型不支持多模态',
+    }) do
+        if msg:find(phrase, 1, true) then return true end
+    end
+    return false
+end
+
+-- No upload visitor: replace images only in the outbound copy.
+function M.text_only(messages)
+    return rewrite_images(messages)
 end
 
 function M.stream(kind, codec, cfg, params, cb)

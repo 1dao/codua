@@ -4,6 +4,204 @@ local web = require('xagent.tools.web_content')
 local fetch = require('xagent.tools.web_fetch')
 local compact = require('xagent.context.compaction')
 local search = 'https://www.so.com/s?q=school'
+local research = require('xagent.tools.web_research')
+
+spec.describe('WebFetch research rounds', function()
+    spec.it('allows one discovery round and resets only on new source content', function()
+        local state = research.new()
+        for i = 1, 4 do
+            state.pending, state.fresh = true, 10
+            state:finish_round()
+            spec.equal(state.idle, i - 1)
+        end
+        state.pending = true
+        fetch.render('raw search text', {url=search, offset=0, research=state})
+        state:finish_round()
+        spec.equal(state.idle, 4)
+        state.pending = true
+        state:page('new original source')
+        state:finish_round()
+        spec.equal(state.idle, 0)
+    end)
+
+    spec.it('skips research setup and checkpoints for local tool turns', function()
+        local step = 0
+        local provider = {stream_message=function(_, _, cb)
+            step = step + 1
+            local blocks = step == 1 and {{type='tool_use', id='r', name='Read', input={}}} or {}
+            cb.on_done({message={role='assistant', content=blocks}, usage={},
+                stop_reason=step == 1 and 'tool_use' or 'end_turn'})
+        end}
+        local env = setmetatable({require=function(name)
+            if name == 'xagent.llm.provider' then return provider end
+            assert(not name:find('xagent.tools.web_', 1, true), name)
+            return require(name)
+        end}, {__index=_G})
+        local loop = assert(loadfile('scripts/xagent/core/loop.lua', 't', env))()
+        local ctx = {tool_registry={find=function() return {call=function() return 'local' end} end}}
+        local result = coroutine.wrap(function()
+            return loop.run({cfg={}, messages={{role='user', content='read'}}, ctx=ctx})
+        end)()
+        spec.equal(result.stop_reason, 'end_turn')
+        spec.equal(step, 2)
+    end)
+    spec.it('normalizes search spaces while keeping literal plus signs and distinct engines', function()
+        local state = research.new()
+        local count = 0
+        local function fetch_once()
+            count = count + 1
+            return {content = 'ok'}
+        end
+        for _, url in ipairs({
+            'https://www.so.com/s?q=a%20b',
+            'https://WWW.SO.COM/s?utm_source=x&q=a+b',
+            'https://www.so.com/s?q=a%2Bb',
+            'https://www.bing.com/search?q=a+b',
+        }) do
+            state:request({url = url}, true, fetch_once)
+        end
+        spec.equal(count, 3)
+    end)
+
+    local function row(url, snippet)
+        return '<h3><a href="' .. url .. '">Result</a></h3><p>' .. snippet .. '</p>'
+    end
+
+    spec.it('does not turn a city or year alone into progress and tracks the actual engine', function()
+        local state = research.new()
+        local url = 'https://www.bing.com/search?q=上海宝山区高境中学+本科录取率+2025'
+        local noise = row('https://a.org/', '上海旅游 2025') .. row('https://b.org/', '上海 宝山概况')
+        local function read()
+            return {content = web.search(noise, url, '上海', state)}
+        end
+        local result = state:request({url=url}, web.engine(url), read)
+        spec.contains(result.content, 'low relevance')
+        spec.contains(result.content, '上海旅游')
+        spec.contains(state:finish_round(), 'Last search engine: www.bing.com')
+        spec.equal(state.idle, 1)
+        local mixed = web.search(noise .. row('https://c.org/', '高境中学 本科录取率'), url, '', state)
+        spec.contains(mixed, 'https://c.org/')
+        spec.truthy(not mixed:find('旅游'))
+        spec.equal(state.fresh, 1)
+    end)
+
+    spec.it('keeps short queries and permits raw inspection of filtered searches', function()
+        local body = row('https://a.org/', 'unrelated')
+        spec.contains(web.search(body, search), 'unrelated')
+        local opts = {url = search .. '+admission+statistics+2025', content_type = 'text/html', status = 200}
+        spec.contains(fetch.render(body, opts), 'low relevance')
+        opts.offset = 0
+        spec.contains(fetch.render(body, opts), 'unrelated')
+    end)
+
+    spec.it('reads JSON-LD only when static text is missing and identifies script shells', function()
+        local opts = { url = 'https://example.org/', content_type = 'text/html', status = 200 }
+        local data = '<script type="application/ld+json">{"@graph":[{"headline":"Example","articleBody":"Published data"}]}</script>'
+        spec.contains(fetch.render(data, opts), 'Published data')
+        spec.contains(fetch.render(data .. '<main>Visible article</main>', opts), 'Visible article')
+        local message, failed = fetch.render('<script>window.value=1</script>', opts)
+        spec.truthy(failed)
+        spec.contains(message, 'js_required')
+    end)
+
+    spec.it('filters repeated leads across engines without losing new snippets or paging parameters', function()
+        local state = research.new()
+        local first = row('https://EXAMPLE.org/a?utm_source=x&amp;page=1', 'alpha')
+        local same = row('https://example.org/a?page=1#top', 'alpha')
+        spec.contains(web.search(first, search, '', state), 'alpha')
+        local second = web.search(same .. row('https://example.org/a?page=2', 'beta'),
+            'https://www.bing.com/search?q=b', '', state)
+        spec.truthy(not second:find('alpha'))
+        spec.contains(second, '2. Result')
+        spec.contains(second, 'beta')
+        spec.contains(web.search(same, search, '', state), 'No new results')
+        spec.contains(web.search(row('https://example.org/a?page=1', 'gamma'), search, '', state), 'gamma')
+        spec.equal(state.fresh, 3)
+    end)
+
+    spec.it('counts a batch once and backs off repeated failures without blocking new sources', function()
+        local state, count = research.new(), 0
+        local function fail()
+            count = count + 1
+            return { is_error = true, content = 'failed' }
+        end
+        local input = {url = 'https://example.org/fail'}
+        state:request(input, false, fail)
+        state:request(input, false, fail)
+        spec.contains(state:finish_round(), 'Reuse earlier')
+        spec.equal(state:finish_round(), nil)
+        state:request(input, false, fail)
+        spec.contains(state:finish_round(), 'Avoid failed')
+        spec.contains(state:request(input, false, fail).content, 'Research limit')
+        spec.equal(count, 3)
+        state:finish_round()
+        for i = 1, 20 do
+            local url = 'https://example.org/doc/' .. i
+            state:request({url = url}, false, function()
+                state:page('new text ' .. i)
+                return {content = 'ok'}
+            end)
+            state:finish_round()
+            spec.equal(state.idle, 0)
+        end
+        state:request(input, false, fail)
+        spec.equal(count, 4)
+    end)
+
+    spec.it('shares encoded searches across tools without conflating raw reads or larger limits', function()
+        local state = research.new()
+        local count = 0
+        local function read()
+            count = count + 1
+            return {content = 'ok'}
+        end
+        local url = require('xagent.tools.web_search').url('bing', 'Lua manual')
+        state:request({url=url, limit=20}, 'bing.com', read)
+        local legacy = {url='https://www.bing.com/search?q=Lua+manual', prompt='find docs'}
+        spec.truthy(state:request(legacy, 'bing.com', read).is_error)
+        legacy.offset = 0
+        state:request(legacy, 'bing.com', read)
+        spec.equal(count, 2)
+        state = research.new()
+        state:request({url=url, limit=2}, 'bing.com', read)
+        state:request({url=url, limit=20}, 'bing.com', read)
+        spec.equal(count, 4)
+    end)
+
+    spec.it('limits exhausted queries while allowing a new query, raw reads and new turns', function()
+        local state = research.new()
+        local function read(input, current)
+            return {content = web.search(row('https://example.org/', 'same'), input.url, '', current)}
+        end
+        for i = 1, 4 do
+            state:request({url = search, prompt = tostring(i)}, true, read)
+            state:finish_round()
+        end
+        spec.equal(state.idle, 3)
+        local input = {url = search, prompt = 'more'}
+        spec.contains(state:request(input, true, read).content, 'Research limit')
+        spec.truthy(not state:request({url = search .. '2'}, true, read).is_error)
+        input.offset = 0
+        spec.truthy(not state:request(input, true, read).is_error)
+        spec.contains(research.new():request({url = search}, true, read).content, 'same')
+    end)
+
+    spec.it('counts identical bodies once while preserving distinct reading targets', function()
+        local state = research.new()
+        local function read(input)
+            state:page(input.offset == 100 and 'next' or 'body')
+            return {content = 'ok'}
+        end
+        for _, url in ipairs({'https://a.org/', 'https://b.org/', 'https://a.org/#section'}) do
+            spec.truthy(not state:request({url = url}, false, read).is_error)
+            state:finish_round()
+        end
+        spec.equal(state.idle, 2)
+        spec.truthy(not state:request({url = 'https://a.org/', offset = 100}, false, read).is_error)
+        state:finish_round()
+        spec.equal(state.idle, 0)
+    end)
+end)
 
 spec.describe('WebFetch content quality', function()
     spec.it('separates challenge pages from articles about captcha', function()
@@ -19,14 +217,14 @@ spec.describe('WebFetch content quality', function()
         spec.equal(check('<title>How captcha works</title><p>验证码</p>'), nil)
     end)
 
-    spec.it('ranks, deduplicates and preserves exact titles and URLs', function()
+    spec.it('preserves original ranks, titles and URLs while deduplicating', function()
         local body = '<h3><a href="https://other.org/">一本率解析</a></h3><p>2024</p>'
             .. '<h3><a href="https://school.edu/a?x=1&amp;y=2">高境一中<em>本科率</em>解析</a></h3>'
             .. '<p>2025年本科录取率</p><h3><a href="https://school.edu/a?x=1&amp;y=2#top">重复</a></h3>'
             .. '<h3>热搜榜</h3><p>电视剧</p>'
         local opts = {url = search, status = 200, content_type = 'text/html', prompt = '高境一中2025本科录取率'}
         local out = fetch.render(body, opts)
-        spec.contains(out, '1. 高境一中本科率解析')
+        spec.contains(out, '2. 高境一中本科率解析')
         spec.contains(out, 'https://school.edu/a?x=1&y=2')
         spec.contains(out, 'unverified')
         spec.truthy(not out:find('重复') and not out:find('电视剧'))

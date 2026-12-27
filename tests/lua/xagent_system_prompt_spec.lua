@@ -27,9 +27,10 @@ spec.describe('system_prompt.build without hooks (desktop)', function()
         spec.contains(sys, 'When AskUserQuestion is available')
     end)
 
-    spec.it('guides follow-up searches and stopping when sources are exhausted', function()
-        spec.contains(sys, 'identify the missing fact')
-        spec.contains(sys, 'Stop once the requested scope is covered')
+    spec.it('prioritizes local code and requires evidence for external claims', function()
+        spec.contains(sys, 'Prefer local code')
+        spec.contains(sys, 'Never guess URLs')
+        spec.contains(sys, 'distinguish snippets from verified facts')
         spec.contains(sys, 'state what you could not verify')
     end)
 

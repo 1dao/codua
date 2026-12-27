@@ -700,7 +700,10 @@ function View:step()
                 was_expanded ~= self.history_search_expanded)
             self:sync_history_selection()
         elseif event.type == 'change' and event.id == self.ids.model then
-            if not self.busy and self.profiles[event.value] then self.profile = event.value end
+            if not self.busy and self.profiles[event.value] and self.profile ~= event.value then
+                self.profile = event.value
+                if self.on_model_change then self.on_model_change() end
+            end
         elseif not self.busy and not self.request then
             local remove_image = self.native_layout and event.action and event.action:match('^chat%.remove_image_([1-4])$')
             if remove_image then

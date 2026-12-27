@@ -150,6 +150,11 @@ function M.new(opts)
     }, Session)
 end
 
+function Session:set_model(cfg)
+    if self.cfg ~= cfg then self.vision_disabled = nil end
+    self.cfg = cfg
+end
+
 -- content: a plain string, or an array of content blocks (e.g. image + text).
 function Session:add_user(content, preserve_images)
     self.messages[#self.messages + 1] = { role = 'user', content = content }
@@ -350,6 +355,7 @@ function Session:run(on_event, auto_title)
     self:inject_skills_listing()
 
     local res = loop.run({
+        session = self,
         cfg = self.cfg,
         messages = self.messages,
         system = system,

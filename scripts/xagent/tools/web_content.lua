@@ -1,5 +1,7 @@
 -- Local analysis only. Search snippets are leads, never verified facts.
 local html = require('xagent.tools.html_md')
+local research_keys = require('xagent.tools.web_research')
+local sha256 = require('xutils').sha256
 local M = {}
 
 function M.failure(resp)
@@ -12,6 +14,9 @@ function M.failure(resp)
     if ctype ~= '' and not ctype:find('html', 1, true) then return end
     local head = body:sub(1, 32768):lower()
     local title = head:match('<title[^>]*>(.-)</title>') or ''
+    if title:find('访问异常', 1, true) and head:find('请输入验证码', 1, true) then
+        return 'blocked'
+    end
     for _, marker in ipairs({'安全验证', '访问验证', '百度安全验证', '访问受限',
         'just a moment...', 'verify you are human', 'access denied', 'robot check'}) do
         if title:find(marker, 1, true) then return 'blocked' end
@@ -109,8 +114,28 @@ local function target(tag, url)
     if link:match('^https?://[^%s%c<>]+$') and #link <= 2048 and not M.engine(link) then return link end
 end
 
-function M.search(body, url, prompt)
-    local keys, rows, seen = terms(prompt), {}, {}
+-- Compare with the actual query: prompt may describe a different reading goal.
+local common = { the=true, ['and']=true, ['for']=true, of=true, to=true, ['in']=true, is=true, with=true }
+local function query_terms(url)
+    for name, value in url:gmatch('[?&]([%w_]+)=([^&#]+)') do
+        if name == 'q' or name == 'wd' or name == 'word' or name == 'query' then
+            local decoded = value:gsub('%+', ' '):gsub('%%(%x%x)', function(hex)
+                return string.char(tonumber(hex, 16))
+            end)
+            local keys = {}
+            for _, key in ipairs(terms((decoded:gsub('%a+:%S+', ' ')))) do
+                local word = key[1]
+                if not common[word] and not word:match('^%d%d%d%d$') then
+                    keys[#keys + 1] = key
+                end
+            end
+            return keys
+        end
+    end
+    return {}
+end
+
+local function collect(body, url, rows, seen, query, rank)
     body = body:gsub('<[Ss][Cc][Rr][Ii][Pp][Tt]%f[%s>].-</[Ss][Cc][Rr][Ii][Pp][Tt]>', '')
         :gsub('<!%-%-.-%-%->', '')
     local lower = body:lower()
@@ -128,8 +153,9 @@ function M.search(body, url, prompt)
             local tag = heading:match('<[Aa]%s[^>]*>') or before:match('(<[Aa]%s[^>]*>)%s*$')
             local link = target(body:sub(a, b), url) or target(tag, url)
             -- Some providers use JS-only headings. Never invent a destination.
-            local id = link and link:gsub('#.*$', ''):gsub('[?&]utm_.*$', '')
+            local id = link and research_keys.key((link:gsub('#.*$', '')))
                 or (tag and 'title:' .. title)
+            if id and #title > 0 then rank = rank + 1 end
             if id and not seen[id] and #title > 0 and #title <= 600 then
                 seen[id] = true
                 local tail = body:sub(pos, pos + 4095)
@@ -141,24 +167,51 @@ function M.search(body, url, prompt)
                     snippet = snippet:gsub(marker .. '.*$', '')
                 end
                 snippet = html.window(snippet, 0, 480)
-                rows[#rows + 1] = {title = title, url = link or '[no direct URL]', snippet = snippet, index = index,
-                    rank = score(title, keys) * 2 + score(snippet, keys)}
+                local overlap = score(title .. ' ' .. snippet, query)
+                rows[#rows + 1] = {id = id, title = title, url = link or '[no direct URL]',
+                    snippet = snippet, index = rank, overlap = overlap}
+                if #rows == 20 then break end
             end
         end
     end
-    table.sort(rows, function(a, b)
-        if a.rank == b.rank then return a.index < b.index end
-        return a.rank > b.rank
-    end)
+    return rank
+end
+
+-- Keep provider order. Weak matches are visible but do not reset the idle counter.
+function M.search(body, url, prompt, research, next_page, limit)
+    limit = limit or 20
+    local rows, seen, query = {}, {}, query_terms(url)
+    local rank = collect(body, url, rows, seen, query, 0)
     if #rows == 0 then return end
-    local lines = {'[WebFetch search | unverified snippets | offset=0 for raw Markdown] ' .. url}
-    local size = #lines[1]
-    for i = 1, math.min(10, #rows) do
-        local r = rows[i]
-        local line = string.format('%d. %s\n%s\n%s', i, r.title, r.url, r.snippet)
-        size = size + #line + 2
-        if size > 15000 then break end
-        lines[#lines + 1] = line
+    if #rows < limit and next_page then
+        local more = next_page(body, url)
+        if more then collect(more, url, rows, seen, query, rank) end
+    end
+    local minimum = #query >= 3 and math.min(4, math.max(2, math.ceil(#query / 4))) or 0
+    local lines = {'[WebFetch search | original order | unverified snippets | offset=0 for raw Markdown] ' .. url}
+    local size, strong = #lines[1], 0
+    for _, r in ipairs(rows) do
+        local id = research and sha256(r.id .. '\0' .. r.snippet)
+        if not research or not research.leads[id] then
+            local weak = r.overlap < minimum
+            local line = string.format('%d. %s%s\n%s\n', r.index, r.title,
+                weak and ' [low relevance]' or '', r.url)
+            size = size + #line + 2
+            if size > 15500 then break end
+            local snippet = html.window(r.snippet, 0, math.min(320, 15501 - size))
+            lines[#lines + 1] = line .. snippet
+            size = size + #snippet
+            if research then research.leads[id] = true end
+            if not weak then strong = strong + 1 end
+            if #lines > limit then break end
+        end
+    end
+    if research then research.fresh = research.fresh + strong end
+    if #lines == 1 then
+        lines[2] = '[No new results. Reuse earlier sources.]'
+    elseif strong == 0 then
+        if research then research.off_topic = url:match('^https?://([^/]+)') end
+        lines[1] = lines[1] .. '\n[WebFetch low relevance] Review these leads before reformulating the question.'
     end
     return table.concat(lines, '\n\n')
 end
@@ -174,7 +227,7 @@ function M.excerpt(content, prompt)
             if n > best then best, selected = n, line end
         end
     end
-    if content:match('^%[WebFetch search') then
+    if content:match('^%[WebFetch search') or content:match('^%[WebSearch') then
         return html.window(content, 0, 1200)
     end
     local start = M.focus(selected, prompt, 0, 1280) or 0
@@ -184,13 +237,17 @@ end
 -- Attach one checkpoint to the model's results, without replaying a streamed
 -- answer, synthesizing a user request or forcing another billable model turn.
 function M.checkpoint(state, calls, results)
-    local last_search, i = nil, 0
+    local last_search, last_web, i = nil, nil, 0
     for _, call in ipairs(calls) do
         if call.type == 'tool_use' then
             i = i + 1
             local result = results[i]
-            if call.name == 'WebFetch' and result and type(call.input) == 'table'
+            if call.name == 'WebSearch' and result and type(result.content) == 'string' then
+                state.searches = (state.searches or 0) + 1
+                last_web, last_search = result, result
+            elseif call.name == 'WebFetch' and result and type(call.input) == 'table'
                 and type(call.input.url) == 'string' and type(result.content) == 'string' then
+                last_web = result
                 if M.engine(call.input.url) then
                     state.searches = (state.searches or 0) + 1
                     last_search = result
@@ -200,8 +257,12 @@ function M.checkpoint(state, calls, results)
             end
         end
     end
+    local progress = state.finish_round and state:finish_round()
+    if progress and last_web then
+        last_web.content = last_web.content .. '\n\n[Research progress] ' .. progress
+    end
     if not last_search then return end
-    local hint = 'Verify exact titles, dates, entities and metrics against original sources before answering.'
+    local hint = 'Verify dates, entities and metrics against originals. Cite supporting URLs. Label snippet-only claims and failed reads as unverified.'
     if not state.opened then
         hint = 'No successful non-search page read yet. Open promising originals if available. ' .. hint
     end

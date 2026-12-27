@@ -43,6 +43,7 @@ registry.register(require('xagent.tools.code_explore'))
 registry.register(require('xagent.tools.bash'))
 registry.register(require('xagent.tools.multi_edit'))
 registry.register(require('xagent.tools.web_fetch'))
+registry.register(require('xagent.tools.web_search'))
 registry.register(require('xagent.tools.memory_write'))
 registry.register(require('xagent.tools.todo_write').tool)
 registry.register(require('xagent.tools.skill'))
@@ -455,6 +456,8 @@ local function on_event(tab, ev)
         end
         -- did_micro alone is silent — it's background housekeeping near the
         -- context limit, not something to announce in the transcript.
+    elseif ev.type == 'vision_rejected' then
+        add(tab, 'tool_result', '当前模型不支持图片输入，正在用纯文本重试。切换模型后将重新启用图片。')
     elseif ev.type == 'truncated_retry' then
         -- The turn was cut off at max_tokens mid-output; the loop is re-running it
         -- with a larger cap. Drop the partial assistant text so the re-stream
@@ -1598,7 +1601,7 @@ local function reload_profiles()
         local p = tab.cfg and tab.cfg.key and by_key[tab.cfg.key]
         if p then
             tab.cfg = p
-            if tab.sess then tab.sess.cfg = p end
+            if tab.sess then tab.sess:set_model(p) end
         end
     end
 end
@@ -1612,7 +1615,7 @@ local function switch_tab_model(p)
     if not p or not tab or tab.cfg == p then return end
     if tab.busy then tab.status = '运行中，停止后再切换模型'; return end
     tab.cfg = p
-    if tab.sess then tab.sess.cfg = p end
+    if tab.sess then tab.sess:set_model(p) end
     tab.budget = nil            -- the meter's window belongs to the old model; refills next turn
     if not p.auth_type and (not p.api_key or p.api_key == '') then
         tab.status = '该模型未配置 token'

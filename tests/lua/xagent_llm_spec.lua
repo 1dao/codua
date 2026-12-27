@@ -436,7 +436,7 @@ spec.describe('proxy config', function()
 end)
 
 spec.describe('HTTP stream lifecycle', function()
-    local function simulate(cancel, silent)
+    local function simulate(cancel, silent, respond)
         local now, tick, wire, failure, closed = 0
         local timer = {
             inited = function() return true end,
@@ -461,12 +461,20 @@ spec.describe('HTTP stream lifecycle', function()
         local common = assert(loadfile('scripts/xagent/llm/common.lua', 't', env))()
         common.stream_message({
             build_request = function() return { url = 'http://localhost/', headers = {}, body = '{}' } end,
-            new_decoder = function()
+            new_decoder = function(cb)
+                if respond then
+                    return { finish = function() cb.on_error('no response from model: closed') end }
+                end
                 return { on_sse = function() end, finish = function() error('late finish') end }
             end,
-        }, {}, { should_stop = function() return cancel end }, {
+        }, { max_retries = respond and 0 or nil }, { should_stop = function() return cancel end }, {
             on_error = function(err) assert(not failure); failure = err end,
         })
+        if respond then
+            respond(wire)
+            wire.on_done('socket_error')
+            return failure
+        end
         if not cancel then
             now = 299
             tick()
@@ -487,6 +495,22 @@ spec.describe('HTTP stream lifecycle', function()
         spec.truthy(failure:find(cancel and 'cancelled' or
             (silent and '300 seconds' or '180 seconds'), 1, true))
     end
+    spec.it('distinguishes a dropped socket from a non-streaming response', function()
+        local dropped = simulate(false, false, function() end)
+        spec.truthy(dropped:find('no HTTP headers') and dropped:find('socket_error'))
+        local body = simulate(false, false, function(w)
+            w.on_headers(200)
+            w.on_body('private')
+        end)
+        spec.truthy(body:find('HTTP 200, 7 body bytes, 0 SSE events') and not body:find('private'))
+    end)
+    spec.it('preserves explicit image rejection inside a JSON response', function()
+        local msg = simulate(false, false, function(w)
+            w.on_headers(200)
+            w.on_body('{"error":{"message":"This model does not support images"}}')
+        end)
+        spec.truthy(require('xagent.llm.image_files').vision_rejected(msg))
+    end)
     spec.it('interrupts a silent request without retry', function() simulate(true) end)
     spec.it('waits 300 seconds for the first SSE event', function() simulate(false, true) end)
     spec.it('expires idle streams from the last SSE event', function() simulate(false) end)

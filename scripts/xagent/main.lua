@@ -34,6 +34,7 @@ registry.register(require('xagent.tools.code_explore'))
 registry.register(require('xagent.tools.bash'))
 registry.register(require('xagent.tools.multi_edit'))
 registry.register(require('xagent.tools.web_fetch'))
+registry.register(require('xagent.tools.web_search'))
 registry.register(require('xagent.tools.memory_write'))
 registry.register(require('xagent.tools.todo_write').tool)
 registry.register(require('xagent.tools.skill'))
@@ -93,6 +94,8 @@ local function make_printer()
                 out(string.format('\27[90m[context ~%d/%d tok (%.0f%%) %s]\27[0m\n',
                     b.estimated, b.context_window, b.percent * 100, b.state))
             end
+        elseif ev.type == 'vision_rejected' then
+            out('\n[Model rejected image input. Retrying with text only.]\n')
         elseif ev.type == 'truncated_retry' then
             if streaming then out('\n'); streaming = false end
             out(string.format('\27[35m[output cut off at %s tok — retrying at %s]\27[0m\n',

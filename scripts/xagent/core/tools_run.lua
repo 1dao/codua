@@ -21,9 +21,9 @@ end
 -- ctx: tool context ({ cwd, ... }).
 -- on_event: optional fn(event) for UI/headless surfacing.
 -- Returns an array of tool_result blocks (user-message content).
-function M.run(content_blocks, ctx, on_event, should_stop)
+function M.run(content_blocks, ctx, on_event, should_stop, web_state, vision_disabled)
     local function emit(ev) if on_event then on_event(ev) end end
-    local results = {}
+    local results, images = {}, {}
     local lookup = ctx and ctx.tool_registry or registry
     local guard = ctx and ctx.tool_guard
     if guard then guard.begin() end
@@ -31,15 +31,21 @@ function M.run(content_blocks, ctx, on_event, should_stop)
     for _, block in ipairs(content_blocks) do
         if block.type == 'tool_use' then
             local input = block.input or {}
+            local tool = lookup.find(block.name)
+            if block.name == 'WebFetch' and tool and tool.route_search then
+                input = tool.route_search(input, web_state)
+            end
             emit({ type = 'tool_use', id = block.id, name = block.name, input = input })
 
-            local tool = lookup.find(block.name)
             local res
             local blocked = guard and guard.check(block.name)
             if should_stop and should_stop() then
                 res = { content = 'Error: task cancelled by the user; tool was not executed.', is_error = true }
             elseif blocked then
                 res = { content = blocked, is_error = true }
+            elseif block.name == 'WebFetch' and vision_disabled and type(input) == 'table'
+                and input.view_image == true then
+                res = {content = 'Image input unavailable for this model. Use text sources.', is_error = true}
             elseif type(input) == 'table' and input._error ~= nil and input._raw ~= nil then
                 -- The streamed tool arguments did not arrive as valid JSON, so we
                 -- never got real fields. Surface the actual parse error (with the
@@ -60,6 +66,8 @@ function M.run(content_blocks, ctx, on_event, should_stop)
                 local ok, r
                 if should_stop and should_stop() then
                     ok, r = true, { content = 'Error: task cancelled by the user; tool was not executed.', is_error = true }
+                elseif (block.name == 'WebFetch' or block.name == 'WebSearch') and web_state then
+                    ok, r = pcall(tool.call, input, ctx, web_state)
                 else
                     ok, r = pcall(tool.call, input, ctx)
                 end
@@ -80,6 +88,11 @@ function M.run(content_blocks, ctx, on_event, should_stop)
             end
 
             if guard and not blocked then guard.finish(block.name) end
+            if block.name == 'WebFetch' and res.image then
+                images[#images + 1] = res.image
+                res.content = res.content .. ' (image ' .. #images .. ')'
+                res.image = nil
+            end
             emit({ type = 'tool_result', id = block.id, name = block.name, result = res })
 
             -- Conditional skills: a touched file may promote a paths-gated skill
@@ -97,6 +110,9 @@ function M.run(content_blocks, ctx, on_event, should_stop)
         end
     end
 
+    -- Keep all tool results contiguous, then reuse the normal user image path
+    -- for provider conversion, token accounting and session persistence.
+    for _, image in ipairs(images) do results[#results + 1] = image end
     return results
 end
 

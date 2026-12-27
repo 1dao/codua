@@ -74,8 +74,10 @@ local function emit_budget(opts, messages, emit, last_usage, anchor)
 end
 
 function M.run(opts)
+    local images = require('xagent.llm.image_files')
+    local session = opts.session or {}
     local messages = opts.messages
-    local web_state = {}
+    local question, web_state = messages[#messages], nil
     local function emit(ev) if opts.on_event then opts.on_event(ev) end end
 
     -- Summed over every request this turn (input/output and the cache counters).
@@ -111,26 +113,37 @@ function M.run(opts)
         local eff_max = opts.max_tokens or DEFAULT_MAX_TOKENS
         local ceiling = math.max(eff_max, opts.max_tokens_ceiling or M.MAX_TOKENS_CEILING)
         local result, err
+        local outgoing = session.vision_disabled and images.text_only(messages) or messages
         while true do
+            local streamed = false
             result, err = stream_turn(
                 opts.cfg,
                 {
-                    messages = messages,
-                    continue_response = true,
+                    messages = outgoing,
+                    continue_response = outgoing == messages,
                     should_stop = opts.should_stop,
                     system = opts.system,
                     tools = opts.tools,
                     max_tokens = eff_max,
                 },
-                function(delta) emit({ type = 'text', text = delta }) end,
-                function(id, name) emit({ type = 'tool_use_start', id = id, name = name }) end
+                function(delta) streamed = true; emit({ type = 'text', text = delta }) end,
+                function(id, name) streamed = true; emit({ type = 'tool_use_start', id = id, name = name }) end
             )
-            if err or result.stop_reason ~= 'max_tokens' or eff_max >= ceiling then break end
-            -- The discarded attempt was still billed.
-            tokens.add_usage(total, result.usage)
-            local new_max = math.min(eff_max * 2, ceiling)
-            emit({ type = 'truncated_retry', from = eff_max, to = new_max, turn = turn })
-            eff_max = new_max
+            if err and not streamed and not session.vision_disabled and images.vision_rejected(err)
+                and not (opts.should_stop and opts.should_stop()) then
+                outgoing = images.text_only(messages)
+                if outgoing == messages then break end
+                session.vision_disabled = true
+                emit({type = 'vision_rejected'})
+            elseif err or result.stop_reason ~= 'max_tokens' or eff_max >= ceiling then
+                break
+            else
+                -- The discarded attempt was still billed.
+                tokens.add_usage(total, result.usage)
+                local new_max = math.min(eff_max * 2, ceiling)
+                emit({ type = 'truncated_retry', from = eff_max, to = new_max, turn = turn })
+                eff_max = new_max
+            end
         end
 
         if err then
@@ -168,8 +181,18 @@ function M.run(opts)
         end
 
         -- Run the requested tools and append their results as a user turn.
-        local tool_results = tools_run.run(assistant.content, opts.ctx, opts.on_event, opts.should_stop)
-        require('xagent.tools.web_content').checkpoint(web_state, assistant.content, tool_results)
+        local web_batch = false
+        for _, block in ipairs(assistant.content) do
+            if block.type == 'tool_use' and (block.name == 'WebSearch' or block.name == 'WebFetch') then
+                web_state = web_state or require('xagent.tools.web_research').new(question)
+                web_batch = true
+                break
+            end
+        end
+        local tool_results = tools_run.run(assistant.content, opts.ctx, opts.on_event, opts.should_stop, web_state, session.vision_disabled)
+        if web_batch then
+            require('xagent.tools.web_content').checkpoint(web_state, assistant.content, tool_results)
+        end
         messages[#messages + 1] = { role = 'user', content = tool_results }
     end
 

@@ -101,6 +101,7 @@ end
 -- Value of attribute `name` in the raw tag text (`tag`, lowercased copy `ltag`).
 -- Matching runs on the lowercased copy; the value comes from the original.
 local function attr(tag, ltag, name)
+    name = name:gsub('%-', '%%-')
     for _, pat in ipairs({
         '[%s/]' .. name .. '%s*=%s*"()[^"]*()"',
         '[%s/]' .. name .. "%s*=%s*'()[^']*()'",
@@ -175,7 +176,29 @@ function M.resolve_url(base, href)
     return origin .. joined .. tail
 end
 
-function M.convert(html, base_url)
+-- A lazy loading attribute may hold an opaque payload rather than a path.
+-- Validate each candidate independently so a placeholder cannot hide a real src.
+local function image_url(base, tag, lower)
+    for _, name in ipairs({'data-src', 'data-original', 'data-lazy-src', 'src'}) do
+        local raw = attr(tag, lower, name)
+        if raw and #raw <= 2048 then
+            raw = raw:match('^%s*(.-)%s*$')
+            local opaque = #raw >= 48 and raw:match('^[%w+/=_%-]+$')
+                and not raw:match('^/') and (not raw:find('/', 1, true) or raw:match('=$') or raw:match('^b64'))
+            if not opaque and raw ~= '' and not raw:find('[%s%c<>]') then
+                local url = M.resolve_url(base, raw)
+                if #url <= 2048 and url:match('^https?://[^/?#]+') then return url end
+            end
+        end
+    end
+end
+
+local function dimension(tag, lower, name)
+    local value = attr(tag, lower, name) or attr(tag, lower, 'img_' .. name)
+    if value and value:match('^%d+$') and #value <= 6 then return tonumber(value) end
+end
+
+function M.convert(html, base_url, include_images)
     html = tostring(html or '')
     local lower = html:lower()
     local n = #html
@@ -533,7 +556,30 @@ function M.convert(html, base_url)
                             record_anchor(attr(tag, ltag, 'id'))
                             if name == 'img' then
                                 local alt = attr(tag, ltag, 'alt')
-                                if alt and alt ~= '' then
+                                local width = include_images and dimension(tag, ltag, 'width')
+                                local height = include_images and dimension(tag, ltag, 'height')
+                                local url = include_images and image_url(base_url, tag, ltag)
+                                if include_images and (url or (width and height))
+                                    and (not width or width >= 48) and (not height or height >= 48) then
+                                    local label = alt and alt ~= '' and alt or attr(tag, ltag, 'title') or ''
+                                    local section = headings[#headings]
+                                    -- Articles often use a standalone bold caption instead of a heading.
+                                    local i = #pieces
+                                    while i > 0 and not pieces[i]:find('%S') do i = i - 1 end
+                                    local caption = i >= 3 and pieces[i] == '**' and pieces[i-2] == '**'
+                                        and (i == 3 or pieces[i-3]:match('\n$')) and pieces[i-1]
+                                    local context = caption or (section and section.text)
+                                    local info = {}
+                                    if label ~= '' then info[#info+1] = label end
+                                    if width and height then info[#info+1] = ('%dx%d'):format(width, height) end
+                                    if context and context ~= label and #context <= 120 then info[#info+1] = context end
+                                    local description = table.concat(info, ' | ')
+                                    if url then
+                                        text(' ![' .. description .. '](' .. url .. ') ')
+                                    else
+                                        text(' [Image unavailable: no direct URL | ' .. description .. '] ')
+                                    end
+                                elseif alt and alt ~= '' then
                                     -- In a link the alt only names an image-only
                                     -- link; a thumbnail beside a title would
                                     -- repeat the title.

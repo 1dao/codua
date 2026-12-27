@@ -159,6 +159,7 @@ function M.stream_message(codec, cfg, params, cb)
         })
 
         local got_content = false
+        local close_reason, events = nil, 0
         local timer = require('xtimer')
         if not timer.inited() then timer.init(16) end
         local conn, watchdog, finished
@@ -171,6 +172,21 @@ function M.stream_message(codec, cfg, params, cb)
         end
         local function retry_or_fail(msg, transient)
             if not finish() then return end
+            if type(msg) == 'string' and msg:find('^no response from model:') then
+                local reason = tostring(close_reason or ''):match('^[%w_%-]+$') or 'closed'
+                msg = ('no response from model: %s, %d body bytes, %d SSE events (%s)'):format(
+                    rec.status and ('HTTP ' .. rec.status) or 'no HTTP headers',
+                    rec.raw_bytes, events, reason)
+                -- A gateway may return a JSON error instead of an SSE stream.
+                if rec.status == 200 and events == 0 and rec.raw_bytes > 0 and rec.raw_bytes <= 65536 then
+                    local ok, obj = pcall(xutils.json_unpack, table.concat(rec._raw))
+                    local err = ok and type(obj) == 'table' and obj.error
+                    if type(err) == 'table' then err = err.message end
+                    if type(err) == 'string' and err:find('%S') then
+                        msg = 'Model error (HTTP 200): ' .. err:sub(1, 500)
+                    end
+                end
+            end
             api_log.fail(rec, { error = msg })
             if transient and not got_content and n < max_retries then
                 attempt(n + 1)            -- immediate re-attempt (fresh connection)
@@ -221,10 +237,15 @@ function M.stream_message(codec, cfg, params, cb)
             on_body = function(chunk) if not finished then api_log.append_raw(rec, chunk) end end,
             on_sse = function(event, data)
                 if finished then return end
+                events = events + 1
                 last_data, timeout_seconds = os.time(), 180
                 decoder:on_sse(event, data)
             end,
-            on_done = function() if not finished then decoder:finish() end end,
+            on_done = function(reason)
+                if finished then return end
+                close_reason = reason
+                decoder:finish()
+            end,
             on_error = function(err) retry_or_fail('connection error: ' .. tostring(err), true) end,
             on_http_error = function(status, body)
                 if finished then return end

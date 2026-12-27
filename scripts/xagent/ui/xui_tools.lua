@@ -19,7 +19,7 @@ end
 function M.new()
     local builtin = {}
     for _, module in ipairs({'read', 'write', 'edit', 'ls', 'glob', 'grep', 'code_explore', 'bash',
-            'multi_edit', 'web_fetch', 'memory_write', 'skill'}) do
+            'multi_edit', 'web_fetch', 'web_search', 'memory_write', 'skill'}) do
         builtin[#builtin + 1] = require('xagent.tools.' .. module)
     end
     builtin[#builtin + 1] = require('xagent.tools.todo_write').tool
