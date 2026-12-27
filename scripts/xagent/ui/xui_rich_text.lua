@@ -15,6 +15,57 @@ function M.blocks(value)
     end)
 end
 
+function M.tool_call(name, input)
+    name = M.clean(tostring(name or '工具'))
+    local kind = name:lower()
+    local args = type(input) == 'table' and input or {input = input}
+    local header = {label = name, expanded = true}
+    local rows, used = {header}, {}
+    local function code(title, value, language)
+        value = M.clean(value, true)
+        rows[#rows + 1] = {depth = 1, kind = 'code', label = value, language = title,
+            syntax = source.tokenize(value, language)}
+    end
+    if kind == 'write' or kind == 'edit' or kind == 'read' then
+        local key = type(args.file_path) == 'string' and 'file_path' or 'path'
+        local path = M.clean(tostring(args[key] or ''))
+        used[key] = true
+        header.label = name .. '  ' .. path
+        local lang = source.language(path)
+        if kind == 'write' and type(args.content) == 'string' then
+            used.content = true
+            header.label = header.label .. (' (%d bytes)'):format(#args.content)
+            code(path:match('%.(%w+)$') or 'text', args.content, lang)
+        elseif kind == 'edit' then
+            for _, field in ipairs({'old_string', 'new_string'}) do
+                if type(args[field]) == 'string' then
+                    used[field] = true
+                    code(field == 'old_string' and '修改前' or '修改后', args[field], lang)
+                end
+            end
+        end
+    elseif kind == 'bash' and type(args.command) == 'string' then
+        used.command = true
+        local first = M.clean(args.command):match('^[^\n]*')
+        local cut = utf8.offset(first, 101)
+        header.label = name .. '  ' .. (cut and first:sub(1, cut - 1) .. '…' or first)
+        code('bash', args.command, source.fence('bash'))
+    end
+    local fields = {}
+    for key, value in pairs(args) do
+        if not used[key] then
+            if type(value) == 'table' then
+                local ok, json = pcall(require('xutils').json_pack, value)
+                value = ok and json or '[参数无法显示]'
+            end
+            fields[#fields + 1] = M.clean(tostring(key) .. ' = ' .. tostring(value))
+        end
+    end
+    table.sort(fields)
+    if #fields > 0 then rows[#rows + 1] = {depth = 1, label = table.concat(fields, '\n')} end
+    return rows
+end
+
 function M.tool_blocks(value)
     value = M.clean(value, true)
     local fetched = value:match('^Fetched https?://[^\n]+ %(HTTP %d+, %d+ bytes%)')

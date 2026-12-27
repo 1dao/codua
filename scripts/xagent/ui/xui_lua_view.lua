@@ -783,12 +783,14 @@ local function append_message(rows, key, role, blocks, palette, images)
         rows[#rows + 1] = {
             id = id,
             label = block.label,
+            depth = block.depth,
+            expanded = block.expanded,
             kind = block.kind,
             heading = block.heading,
             language = block.language,
             bold = block.bold,
             bubble = role == 'user',
-            foreground = role == 'tool' and palette.command or role == 'tool_result' and not code and palette.output or nil,
+            foreground = role == 'tool' and not code and palette.command or role == 'tool_result' and not code and palette.output or nil,
             background = code and palette.code or block.table_header and palette.table_header or nil,
             caption = code and palette.accent or nil,
             table_columns = block.table_columns,
@@ -816,9 +818,12 @@ local function message_sections(role, content, image_texture)
             if type(block) == 'table' then
                 if block.type == 'tool_use' then
                     flush()
-                    local ok, input = pcall(xutils.json_pack, block.input or {})
-                    local label = rich_text.clean('> ' .. tostring(block.name or '工具') .. ' ' .. (ok and input or '{}'))
-                    sections[#sections + 1] = {role = 'tool', copy_text = label, rows = {{label = label}}}
+                    local rows = rich_text.tool_call(block.name, block.input)
+                    local copy = {}
+                    for i, row in ipairs(rows) do
+                        copy[i] = (row.language and row.language .. '\n' or '') .. row.label
+                    end
+                    sections[#sections + 1] = {role = 'tool', copy_text = table.concat(copy, '\n'), rows = rows}
                 elseif block.type == 'tool_result' then
                     flush()
                     local value = type(block.content) == 'string' and block.content or '[结果]'

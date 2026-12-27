@@ -807,7 +807,7 @@ return {
             phase = 'history_answer_copied'
         elseif phase == 'history_answer_copied' then
             local expected = table.concat({
-                '继续检查', history_progress, '> read {"path":"fixture.txt"}', '工具输出', final,
+                '继续检查', history_progress, 'read  fixture.txt', '工具输出', final,
             }, '\n\n')
             assert(clipboard == expected, 'Copy omitted visible content in the turn')
             assert(#answer_copy_ids == 2)
