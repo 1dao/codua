@@ -190,9 +190,12 @@ local function __init()
         prompt, forced = roles.split(prompt)
         sys, role, routing_usage = roles.prepare(sys, cfg, prompt, nil, nil, forced)
         if role then out('[role] ' .. role.id .. '\n') end
-        local rem = skills.reminder()
+        local context = require('xagent.context.role_context')
+        local tools, allowed = context.tools(role, registry.to_api_params())
+        ctx.allowed_tools = allowed
+        local rem = not allowed and skills.reminder() or ''
         if rem ~= '' then sys = sys .. '\n\n' .. rem end
-        sys = require('xagent.context.memory').prepare(sys, cwd, prompt, cfg)
+        sys = context.system(role, sys, cwd, prompt, cfg)
         local messages = { { role = 'user', content = prompt } }
 
         local via = cfg.proxy and (' via ' .. xproxy.redact(cfg.proxy)) or ''
@@ -204,7 +207,7 @@ local function __init()
             cfg = cfg,
             messages = messages,
             system = sys,
-            tools = registry.to_api_params(),
+            tools = tools,
             ctx = ctx,
             max_tokens = max_tokens,
             on_event = make_printer(),

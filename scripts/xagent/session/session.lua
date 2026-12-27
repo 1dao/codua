@@ -376,21 +376,24 @@ function Session:run(on_event, auto_title)
     local base, role, routing_usage = require('xagent.context.roles').prepare(
         self.system, self.cfg, query, self.active_role, function() return self.cancelled end, self.turn_role or self.role_override, self.id)
     self.active_role = role
-    local system = memory.prepare(base, self.cwd, query, self.cfg)
+    local context = require('xagent.context.role_context')
+    local tools, allowed = context.tools(role, self.tools)
+    local system = context.system(role, base, self.cwd, query, self.cfg)
     -- Usage anchors describe the entire request, including its selected memory.
     -- A changed selection invalidates the old input count before compaction.
     if self.request_system ~= system then self.last_usage, self.usage_anchor_index = nil, nil end
     self.request_system = system
-    self:inject_skills_listing()
+    if not allowed then self:inject_skills_listing() end
 
     local res = loop.run({
         session = self,
         routing_usage = routing_usage,
         cfg = self.cfg,
-        messages = self.messages,
+        messages = allowed and context.history(self.messages) or self.messages,
+        full_history = allowed and self.messages,
         system = system,
-        tools = self.tools,
-        ctx = { cwd = self.cwd, session_id = self.id, confirm = self.confirm, tool_guard = self.tool_guard,
+        tools = tools,
+        ctx = { cwd = self.cwd, session_id = self.id, confirm = self.confirm, tool_guard = self.tool_guard, allowed_tools = allowed,
             request_user_input = self.request_user_input, tool_registry = self.tool_registry,
             mcp_registry = self.mcp_registry },
         max_tokens = self.max_tokens,
@@ -434,7 +437,8 @@ function Session:compact(focus, on_event)
     local compaction = require('xagent.context.compaction')
     local res = compaction.auto_compact_if_needed({
         -- Same system + tools as a turn, so the summary reuses the cached prefix.
-        session_id = self.id, messages = self.messages, cfg = self.cfg, system = self.request_system or self.system, tools = self.tools,
+        session_id = self.id, messages = self.messages, cfg = self.cfg, system = self.request_system or self.system,
+        tools = require('xagent.context.role_context').tools(self.active_role, self.tools),
         usage = self.last_usage, usage_anchor_index = self.usage_anchor_index,
         focus = focus, force = true,
         should_stop = function() return self.cancelled end,

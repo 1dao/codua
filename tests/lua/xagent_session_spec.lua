@@ -583,6 +583,8 @@ spec.describe('separate instructions and learned memory', function()
                 spec.equal(coroutine.status(co),'dead')
                 spec.equal(calls,2)
                 local fresh=session.new({cfg={},cwd=dir,system=s.system,tools=s.tools})
+                -- The mock answers "done" to every request, including role classification.
+                fresh.role_override = 'general'
                 fresh:add_user('生成日志')
                 co=coroutine.create(function() fresh:run() end)
                 ran,failure=coroutine.resume(co); assert(ran,failure)

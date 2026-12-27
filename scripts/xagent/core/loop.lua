@@ -89,6 +89,10 @@ function M.run(opts)
     local images = require('xagent.llm.image_files')
     local session = opts.session or {}
     local messages = opts.messages
+    local function append(message)
+        messages[#messages + 1] = message
+        if opts.full_history then opts.full_history[#opts.full_history + 1] = message end
+    end
     local question, web_state = messages[#messages], nil
     local round = 0
     local function emit(ev)
@@ -146,7 +150,7 @@ function M.run(opts)
                 {
                     session_id = session.id,
                     messages = outgoing,
-                    continue_response = outgoing == messages,
+                    continue_response = not opts.full_history and outgoing == messages,
                     should_stop = opts.should_stop,
                     system = opts.system,
                     tools = opts.tools,
@@ -190,7 +194,7 @@ function M.run(opts)
         end
 
         local assistant = result.message
-        messages[#messages + 1] = assistant
+        append(assistant)
         tokens.add_usage(total, result.usage)
         emit({ type = 'assistant', message = assistant, usage = result.usage })
 
@@ -226,7 +230,7 @@ function M.run(opts)
         if web_batch then
             require('xagent.tools.web_content').checkpoint(web_state, assistant.content, tool_results)
         end
-        messages[#messages + 1] = { role = 'user', content = tool_results }
+        append({ role = 'user', content = tool_results })
         turn_log.write(session, turn, 'tools_done')
     end
 

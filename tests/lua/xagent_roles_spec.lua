@@ -8,6 +8,69 @@ local generated = 'Translate faithfully.\nPreserve terminology.'
 local sys = sp.build({cwd='.', project_md='keep-this-rule'})
 
 spec.describe('role selection', function()
+    spec.it('filters schemas and blocks unadvertised calls even with a custom registry', function()
+        local context = require('xagent.context.role_context')
+        local all = {{name='Read'}, {name='WebSearch'}, {name='WebFetch'}, {name='MemoryWrite'},
+            {name='AskUserQuestion'}, {name='mcp__server__run'}}
+        local general, allowed = context.tools({id='general'}, all)
+        spec.equal(#general,4)
+        spec.truthy(allowed.MemoryWrite and allowed.WebSearch and allowed.WebFetch and allowed.AskUserQuestion)
+        local research, permitted = context.tools({id='analyst'}, all)
+        spec.equal(#research,3)
+        spec.nil_value(permitted.MemoryWrite)
+        local writer, none = context.tools({id='writer'}, all)
+        spec.equal(#writer,0)
+        local results = require('xagent.core.tools_run').run({{type='tool_use',name='Read',id='x'}},
+            {allowed_tools=none, tool_registry={find=function() error('unexpected lookup') end}})
+        spec.truthy(results[1].is_error)
+        spec.equal(context.tools({id='coding'},all),all)
+        spec.equal(context.tools(nil,all),all)
+    end)
+
+    spec.it('keeps translation requests free of workspace data and restores coding history', function()
+        local session = require('xagent.session.session')
+        local tools = {{name='Read',description='local read',input_schema={type='object'}}}
+        local base = sp.build({cwd='private-dir', project_md='private-rule', learned_memory='private-memory',
+            mcp_instructions={{name='example',text='private-mcp'}}})
+        local s = session.new({cfg={},system=base,cwd=dir,tools=tools})
+        s.messages = {
+            {role='user',content={{type='text',text='previous question'},
+                {type='text',text='<system-reminder>private-skill</system-reminder>'}}},
+            {role='assistant',content={{type='tool_use',id='r',name='Read',input={}}}},
+            {role='user',content={{type='tool_result',tool_use_id='r',content='private-result'}}},
+            {role='assistant',content='previous answer'},
+        }
+        local original, directory = provider.stream_message, roles.directory
+        roles.directory = function() return dir end
+        local bodies = {}
+        provider.stream_message = function(_,p,cb)
+            bodies[#bodies+1] = require('xagent.llm.openai').build_request({
+                model='test',base_url='https://example.invalid/v1'},p).body
+            cb.on_done({message={role='assistant',content='answer'},stop_reason='end_turn',usage={}})
+        end
+        local ok, err = pcall(function()
+            coroutine.wrap(function()
+                s.active_role = {id='translator',prompt=generated}
+                s:add_user('继续'):run()
+                roles.command(s,'coding')
+                s:add_user('review'):run()
+            end)()
+            spec.equal(#bodies,2)
+            spec.nil_value(require('xutils').json_unpack(bodies[1]).tools)
+            spec.contains(bodies[1],'Preserve terminology')
+            spec.contains(bodies[1],'previous answer')
+            spec.nil_value(bodies[1]:find('private-',1,true))
+            spec.contains(bodies[2],'private-result')
+            spec.contains(bodies[2],'private-rule')
+            spec.contains(bodies[2],'private-mcp')
+            spec.contains(bodies[2],'private-skill')
+            spec.equal(require('xutils').json_unpack(bodies[2]).tools[1]['function'].name,'Read')
+            spec.equal(#s.messages,8)
+        end)
+        provider.stream_message, roles.directory = original, directory
+        assert(ok,err)
+    end)
+
     spec.it('retries truncated role requests, accounts for each attempt and discards partial prompts', function()
         local original, directory = provider.stream_message, roles.directory
         local calls, cancelled, mode, attempts = {}, false, 'success', {}
@@ -104,7 +167,7 @@ spec.describe('role selection', function()
         spec.equal(q,'Lua')
         local general = roles.select(q,nil,dir,nil,nil,forced)
         local s = sp.for_role(sys,general)
-        spec.contains(s,'keep-this-rule')
+        spec.nil_value(s:find('keep-this-rule',1,true))
         spec.nil_value(s:find('CodeExplore'))
         spec.contains(s,'verified')
         spec.equal(roles.select('继续',general,dir).id,'general')

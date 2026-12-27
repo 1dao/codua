@@ -23,7 +23,9 @@ Codua is a desktop coding assistant built on Lua and xnet. It streams responses,
 
 In either desktop UI, use `/role` to list roles, `/role coding`, `/role general` or `/role <id>` to pin a role for the session, and `/role auto` to resume automatic selection. These commands run locally. For a single CLI question, prefix it with `/role coding` or another role ID.
 
-Auto mode checks coding terms, short follow-ups and saved keywords locally. On a local miss, a separate request identifies the role from the question. Only a missing role requires another request to generate a reusable prompt from the role ID alone. Neither request includes the role catalog, project context, history or tools. Inspect, edit or remove generated profiles under `~/.xagent/roles/role_<id>.json`. Profiles apply across projects and change prompt guidance only. Existing tool permissions still apply. Pin a role to skip classification requests.
+Auto mode checks coding terms, short follow-ups and saved keywords locally. On a local miss, a separate request identifies the role from the question. Only a missing role requires another request to generate a reusable prompt from the role ID alone. Neither request includes the role catalog, project context, history or tools. Inspect, edit or remove generated profiles under `~/.xagent/roles/role_<id>.json`. Profiles apply across projects. Pin a role to skip classification requests.
+
+Coding uses the full configured workspace and tools. Translation and writing roles use no tools. Other roles can use web search, web fetch and clarification when available. General also retains matching user preferences and MemoryWrite. Non-coding turns omit project instructions, environment, learned lessons, MCP instructions, skill listings and prior tool exchanges. Conversation text and attachments remain available. Use `/role coding` for file access. Role files cannot grant permissions.
 
 ## Get the source
 

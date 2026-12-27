@@ -31,14 +31,16 @@ function M.run(content_blocks, ctx, on_event, should_stop, web_state, vision_dis
     for _, block in ipairs(content_blocks) do
         if block.type == 'tool_use' then
             local input = block.input or {}
-            local tool = lookup.find(block.name)
+            local denied = ctx and ctx.allowed_tools and not ctx.allowed_tools[block.name]
+            local tool = not denied and lookup.find(block.name)
             if block.name == 'WebFetch' and tool and tool.route_search then
                 input = tool.route_search(input, web_state)
             end
             emit({ type = 'tool_use', id = block.id, name = block.name, input = input })
 
             local res
-            local blocked = guard and guard.check(block.name)
+            local blocked = denied and 'Tool unavailable for the current role. Switch to /role coding for workspace tools.'
+                or (guard and guard.check(block.name))
             if should_stop and should_stop() then
                 res = { content = 'Error: task cancelled by the user; tool was not executed.', is_error = true }
             elseif blocked then
