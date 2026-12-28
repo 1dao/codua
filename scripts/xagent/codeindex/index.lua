@@ -160,41 +160,13 @@ end
 M.WALK_SKIP = { node_modules = true, __pycache__ = true }
 M.MAX_WALK_FILES = 100000
 
--- Root .gitignore, the common subset: `name`, `*.ext`, `dir/`, `/anchored`,
--- `a/b` (anchored), `**`. Negations are ignored (keep the file listed).
-local function load_ignore(root)
-    local rules = {}
-    local f = io.open(root .. '/.gitignore', 'rb')
-    if not f then return rules end
-    for raw in f:lines() do
-        local line = raw:gsub('\r$', ''):gsub('%s+$', '')
-        if line ~= '' and not line:match('^#') and not line:match('^!') then
-            local dir_only = line:sub(-1) == '/'
-            if dir_only then line = line:sub(1, -2) end
-            local anchored = line:sub(1, 1) == '/' or line:find('/', 1, true) ~= nil
-            line = line:gsub('^/', '')
-            local pat = line:gsub('[%^%$%(%)%%%.%[%]%+%-]', '%%%0')
-                :gsub('%*%*/', '\1'):gsub('%*%*', '\2'):gsub('%*', '[^/]*'):gsub('%?', '[^/]')
-                :gsub('\1', '.-'):gsub('\2', '.*')
-            rules[#rules + 1] = { pat = '^' .. pat .. '$', dir_only = dir_only, anchored = anchored }
-        end
-    end
-    f:close()
-    return rules
-end
-
-local function ignored(rules, rel, name, is_dir)
-    for _, r in ipairs(rules) do
-        if (is_dir or not r.dir_only) and (r.anchored and rel or name):find(r.pat) then return true end
-    end
-    return false
-end
+local ignore = require('xagent.codeindex.ignore')
 
 -- Supported files under the root without a subprocess (xutils.list_dir).
 function Index:walk_files()
     local out = {}
     if not (xutils and xutils.list_dir) then return out end
-    local rules = load_ignore(self.root)
+    local rules = ignore.load(self.root)
     local dirs = { '' }
     while #dirs > 0 and #out < M.MAX_WALK_FILES do
         local rel_dir = table.remove(dirs)
@@ -202,7 +174,7 @@ function Index:walk_files()
         for _, e in ipairs(entries or {}) do
             local name = e.name
             local rel = rel_dir == '' and name or (rel_dir .. '/' .. name)
-            if name:sub(1, 1) ~= '.' and not ignored(rules, rel, name, e.dir) then
+            if name:sub(1, 1) ~= '.' and not ignore.matches(rules, rel, name, e.dir) then
                 if e.dir then
                     if not M.WALK_SKIP[name] then dirs[#dirs + 1] = rel end
                 elseif ci.language(name) then

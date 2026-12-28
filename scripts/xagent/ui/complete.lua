@@ -25,7 +25,7 @@ local MAX_ITEMS = 50   -- cap a directory/command list so the popup stays bounde
 
 -- ── token detection ────────────────────────────────────────────────────────
 -- Returns a descriptor for the active token at the END of the input, or nil.
-function M.detect(input)
+function M.detect(input, quoted_paths)
     input = tostring(input or '')
 
     -- slash: whole input is "/" + a single command-ish token (no spaces yet).
@@ -35,6 +35,10 @@ function M.detect(input)
     -- at: the last "@<path>" run, anchored to the input end, where '@' begins
     -- the line or follows whitespace.
     local at_pos, partial = input:match('()@([^%s@]*)$')
+    if quoted_paths then
+        local start, path = input:match('()@"([^"\r\n]*)$')
+        if start then at_pos, partial = start, path end
+    end
     if at_pos then
         local before = (at_pos > 1) and input:sub(at_pos - 1, at_pos - 1) or ''
         if before == '' or before:match('%s') then
@@ -114,7 +118,7 @@ end
 -- ── public entry points ─────────────────────────────────────────────────────
 -- Build the live menu for the current input, or nil when nothing applies.
 function M.compute(input, deps)
-    local desc = M.detect(input)
+    local desc = M.detect(input, deps.quoted_paths)
     if not desc then return nil end
 
     local items
@@ -130,7 +134,8 @@ function M.compute(input, deps)
         items = t
         items.truncated = true
     end
-    return { kind = desc.kind, items = items, prefix = desc.prefix }
+    return { kind = desc.kind, items = items, prefix = desc.prefix,
+        dir_part = deps.quoted_paths and desc.dir_part or nil }
 end
 
 -- Apply a chosen item; returns the replacement input text and the caret byte
@@ -142,6 +147,14 @@ function M.apply(menu, item)
     end
     -- a directory keeps the caret right after the '/' so typing keeps drilling;
     -- a file gets a trailing space so the reference is complete.
+    if menu.dir_part then
+        local path = menu.dir_part .. item.name
+        if path:find('%s') or path:find('@') then
+            local before = menu.prefix:sub(1, #menu.prefix - #menu.dir_part)
+            local quoted = before .. '"' .. path .. (item.is_dir and '' or '" ')
+            return quoted, #quoted
+        end
+    end
     local new = (menu.prefix or '') .. item.name .. (item.is_dir and '' or ' ')
     return new, #new
 end

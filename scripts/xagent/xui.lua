@@ -251,6 +251,8 @@ local function finish_turn(turn, ok, result)
         status = '已停止。'
     elseif not ok or not result or result.stop_reason == 'error' then
         status = request_error_status(turn.error or (not ok and result), turn.profile.api_key)
+    elseif turn.compact then
+        status = turn.compressed and '上下文已压缩。' or '无需压缩。'
     elseif turn.vision_rejected then
         status = '回复完成。当前模型不支持图片输入，本次使用纯文本。'
     else status = '回复完成。' end
@@ -289,6 +291,12 @@ local function run_turn(turn)
             current.tools = workspace.registry.to_api_params()
             current.tool_registry, current.mcp_registry = workspace.registry, workspace.connections
             current.system = system_prompt.build({cwd = current.cwd, mcp_instructions = workspace.connections.instructions()})
+            if turn.compact then
+                local result = current:compact(turn.compact ~= '' and turn.compact or nil)
+                turn.error = result.error
+                turn.compressed = result.did_compact or result.did_micro
+                return {stop_reason = result.error and 'error' or 'end_turn'}
+            end
             return current:run(function(event)
                 if current.cancelled then return end
                 if event.type == 'text' and type(event.text) == 'string' then
@@ -325,11 +333,7 @@ end
 
 local function start_turn(entry, profile, prompt)
     local current = entry.session
-    if type(prompt) == 'string' and (prompt == '/role' or prompt:match('^/role%s+[%w_]*$')) then
-        local rest = prompt:match('^/role%s+([%w_]*)$') or ''
-        reply(entry, 'sent', require('xagent.context.roles').command(current, rest), {request_token=entry.token})
-        return
-    end
+    local compact = type(prompt) == 'string' and prompt:match('^/compact%f[%s%z]%s*(.*)$')
     local request_token = entry.token
     if window.parallel and entry.token == 'new' then
         entry.token = session_token(current.id)
@@ -342,14 +346,14 @@ local function start_turn(entry, profile, prompt)
     if type(prompt) == 'string' then
         prompt, forced = require('xagent.context.roles').split(prompt)
     end
-    current:add_user(prompt, type(prompt) == 'table')
+    if not compact then current:add_user(prompt, type(prompt) == 'table') end
     current.turn_role = forced
     if window.unsaved[entry.token] then
         entry.item.title = current.title or label(type(prompt) == 'string' and prompt or '[图片]', entry.item.title)
     end
     local workspace = ensure_workspace(entry, profile)
     local turn = {
-        entry = entry, profile = profile, workspace = workspace, request_token = request_token,
+        entry = entry, profile = profile, workspace = workspace, request_token = request_token, compact = compact,
         partial = '', status = workspace.connecting and '正在连接 MCP…' or '正在思考…',
         original_messages = table.move(current.messages, 1, #current.messages, 1, {}),
         original_transcript_count = #current.transcript,
@@ -439,6 +443,36 @@ local function handle_request(token, action, profile_index, prompt)
         reply(entry, 'idle', saved and '会话已更新。' or '会话更新失败。', {history = history})
         refresh_history()
     elseif action == 'send' and (type(prompt) ~= 'string' or prompt:find('%S')) then
+        if type(prompt) == 'string' then
+            local cmd, args = prompt:match('^/(%S+)%s*(.*)$')
+            local status
+            if cmd == 'role' and not args:find('%s') then
+                status = require('xagent.context.roles').command(current, args)
+            elseif cmd == 'context' then
+                local budget = tokens.build_budget_snapshot(current.messages, {
+                    model = profile and profile.model, context_window = profile and profile.context_window,
+                    usage = current.last_usage, usage_anchor_index = current.usage_anchor_index,
+                    system = current.request_system or current.system,
+                })
+                status = string.format('上下文约 %d / %d tokens (%.0f%%)', budget.estimated,
+                    budget.context_window, budget.percent * 100)
+            elseif cmd == 'help' then
+                status = '/role · /context · /compact · /new · @文件 · Tab 补全 · Ctrl+Enter 发送'
+            elseif cmd == 'mcp' then
+                status = '请使用 MCP 管理面板配置服务器。'
+            elseif cmd and cmd ~= 'compact' and cmd ~= 'role' then
+                for _, skill in ipairs(require('xagent.ui.xui_completion').skills(current.cwd)) do
+                    if skill.name:lower() == cmd:lower() then
+                        prompt = require('xagent.skills').render_body(skill, args, current.id)
+                        break
+                    end
+                end
+            end
+            if status then
+                reply(entry, 'sent', status, {request_token = token, clear_input = true})
+                return
+            end
+        end
         if not profile or (not profile.auth_type and (not profile.api_key or profile.api_key == '')) then
             reply(entry, 'idle', '请为所选模型配置凭据。')
             return

@@ -36,6 +36,51 @@ local function has(items, name)
     return false
 end
 
+spec.describe('workspace file completion', function()
+    local search = require('xagent.ui.xui_file_search')
+    spec.it('keeps duplicate names and ranks exact matches above shorter substring matches', function()
+        local index = search.new('fixture')
+        local dirs = {
+            ['fixture/'] = {{name = 'xnet_main.lua'}, {name = 'client', dir = true},
+                {name = 'server files', dir = true}, {name = '.git', dir = true}},
+            ['fixture/client/'] = {{name = 'main.lua'}, {name = 'main.lua.bak'}},
+            ['fixture/server files/'] = {{name = 'main.lua'}, {name = 'longer_main.lua'}},
+        }
+        local clock = 0
+        local function tick() clock = clock + 5; return clock end
+        local function list(path) return assert(dirs[path]) end
+        search.advance(index, list, tick)
+        spec.equal(search.search(index, 'MAIN.LUA')[1].name, 'xnet_main.lua')
+        while index.dirs[index.next_dir] do search.advance(index, list, tick) end
+        local items = search.search(index, 'main.lua')
+        spec.equal(#items, 5)
+        spec.equal(items[1].desc, 'client')
+        spec.equal(items[2].desc, 'server files')
+        spec.equal(items[3].label, 'main.lua.bak')
+        spec.equal(items[4].label, 'xnet_main.lua')
+        local menu = {kind = 'at', prefix = '查看 @', dir_part = ''}
+        spec.equal(complete.apply(menu, items[2]), '查看 @"server files/main.lua" ')
+        spec.equal(#search.search(index, 'longer'), 1)
+    end)
+end)
+
+spec.describe('quoted file references', function()
+    spec.it('drills into a directory with spaces and closes the quote on file selection', function()
+        local deps = {quoted_paths = true, list_dir = function(dir)
+            if dir == '' then return {'source files/'} end
+            spec.equal(dir, 'source files/')
+            return {'my file.lua'}
+        end}
+        local menu = complete.compute('查看 @sou', deps)
+        local input = complete.apply(menu, menu.items[1])
+        spec.equal(input, '查看 @"source files/')
+        menu = complete.compute(input .. 'my f', deps)
+        local result, caret = complete.apply(menu, menu.items[1])
+        spec.equal(result, '查看 @"source files/my file.lua" ')
+        spec.equal(caret, #result)
+    end)
+end)
+
 spec.describe('detect / slash', function()
     spec.it('bare slash → empty query', function()
         local d = complete.detect('/')

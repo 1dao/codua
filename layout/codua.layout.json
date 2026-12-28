@@ -111,6 +111,11 @@
                       {"type": "button", "id": "image_remove_4", "theme": "attach", "right": 0, "top": 0, "width": 18, "height": 18, "text": "×", "radius": 5, "on_click": "chat.remove_image_4"}
                     ]}
                   ]
+                },
+                {"type": "panel", "id": "suggestions", "theme": "composer", "visible": false, "left": 0, "right": 0, "bottom": 160, "height": 262, "radius": 17,
+                  "children": [
+                    {"type": "tree", "id": "suggest_list", "left": 8, "right": 8, "top": 7, "bottom": 7, "radius": 12, "on_select": "suggest_pick"}
+                  ]
                 }
               ]
             }

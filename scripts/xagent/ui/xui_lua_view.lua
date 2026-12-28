@@ -1,3 +1,4 @@
+local completion = require('xagent.ui.xui_completion')
 local xutils = require('xutils')
 local text = dofile('scripts/core/share/xtext.lua')
 local pathutil = dofile('scripts/core/share/xpath.lua')
@@ -63,6 +64,11 @@ local layout = {
             {type = 'label', id = 'status', left = 4, right = 202, bottom = 16, height = 32},
             button('reference', '引用文件', {right = 108, bottom = 16, width = 84, height = 32}),
             button('send', '发送', {right = 16, bottom = 16, width = 84, height = 32}),
+            {type = 'panel', id = 'suggestions', visible = false, color = '#FFFFFF', radius = 16,
+                left = 4, right = 16, bottom = 136, height = 262, children = {
+                    {type = 'tree', id = 'suggest_list', left = 8, right = 8, top = 7, bottom = 7,
+                        radius = 12, on_select = 'suggest_pick'},
+                }},
         }},
     },
 }
@@ -606,6 +612,8 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
         assert(view.transcript:set_focus_enabled(false))
     end
     view.composer = assert(window:find(ids.composer))
+    view.suggestions = assert(window:find('suggestions'))
+    view.suggest_list = assert(window:find('suggest_list'))
     view.model = assert(window:find(ids.model))
     assert(view.model:set_items(profile_names(profiles), 1))
     view.reference = assert(window:find(ids.reference))
@@ -643,6 +651,36 @@ function View:step()
         end
     end
     if self.self_test then
+        assert(self.composer:set_text('/'))
+        completion.handle(self, {type = 'change', id = self.ids.composer})
+        assert(self.suggest_list:focus() and self.suggest_list:has_focus())
+        completion.step(self)
+        assert(self.composer:has_focus() and not self.suggest_list:has_focus())
+        assert(self.suggest_list:get_selection() == '1')
+        assert(completion.handle(self, {action = 'suggest_down'}) and self.completion.index == 2)
+        assert(completion.handle(self, {action = 'suggest_up'}) and self.completion.index == 1)
+        assert(completion.handle(self, {action = 'suggest_escape'}) and not self.completion)
+        assert(self.composer:get_text() == '/')
+        assert(self.composer:set_text('/rol'))
+        completion.handle(self, {type = 'change', id = self.ids.composer})
+        assert(completion.handle(self, {action = 'suggest_tab'}))
+        assert(self.composer:get_text() == '/role ')
+        assert(self.composer:set_text('查看 @scripts/xag'))
+        completion.handle(self, {type = 'change', id = self.ids.composer})
+        assert(self.completion.items[1].is_dir)
+        assert(completion.handle(self, {action = 'suggest_enter'}))
+        assert(self.composer:get_text() == '查看 @scripts/xagent/')
+        assert(self.composer:set_text('查看 @scripts/xagent/ui/xui_comple'))
+        completion.handle(self, {type = 'change', id = self.ids.composer})
+        assert(completion.handle(self, {action = 'suggest_pick', node_id = '1'}))
+        assert(self.composer:get_text() == '查看 @scripts/xagent/ui/xui_completion.lua ')
+        assert(self.composer:set_text('查看 @xui_completion.lua'))
+        completion.handle(self, {type = 'change', id = self.ids.composer})
+        while not self.file_index.finished do completion.step(self) end
+        assert(self.completion.items[1].desc == 'scripts/xagent/ui')
+        assert(self.suggest_list:get_selection() == '1')
+        assert(completion.handle(self, {action = 'suggest_enter'}))
+        assert(self.composer:get_text() == '查看 @scripts/xagent/ui/xui_completion.lua ')
         assert(self.composer:set_text('中文示例 🙂'))
         assert(self.composer:get_text() == '中文示例 🙂')
         assert(self:receive({title = '离线示例'}, {transcript = {
@@ -663,6 +701,7 @@ function View:step()
             if event.action == 'chat.rename_cancel' then event.action = 'history_cancel' end
         end
         if self.native_menu and self.native_menu.model_editor:handle(event) then
+        elseif completion.handle(self, event) then
         elseif self.native_layout and event.type == 'file_drag_leave' then
             self:set_file_drag(false)
         elseif self.native_layout and (event.type == 'file_drag_enter' or event.type == 'file_drop') then
@@ -736,7 +775,13 @@ function View:step()
             elseif event.action == 'send' or event.action == 'send_prompt' then
                 if event.action == 'send' then self.composer:focus() end
                 local prompt = self:prompt_content(assert(self.composer:get_text()))
-                if prompt then
+                if type(prompt) == 'string' and prompt:match('^/mcp%s*$') and self.native_menu then
+                    self.native_menu:show(3)
+                    assert(self.composer:set_text(''))
+                elseif type(prompt) == 'string' and (prompt:match('^/new%s*$') or prompt:match('^/clear%s*$')) then
+                    assert(self.composer:set_text(''))
+                    self.request = {'new', 'open', self.profile, ''}
+                elseif prompt then
                     self.request = {self.token, 'send', self.profile, prompt}
                     self:set_busy(true)
                 end
@@ -753,6 +798,7 @@ function View:step()
     if self.history_search_visible and (self.history_collapsed or not self.history_search:has_focus()) then
         self:show_history_search(false)
     end
+    completion.step(self)
     self:animate_history()
     return true
 end
@@ -941,6 +987,7 @@ function View:receive(item, current, state, items)
         self.native_menu:show(4)
     end
     if state.clear_input or switching then
+        completion.update(self)
         local draft
         if state.clear_input then
             self.drafts[previous_token], self.drafts[self.token] = nil, nil
