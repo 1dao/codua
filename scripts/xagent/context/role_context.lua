@@ -32,17 +32,35 @@ end
 function M.history(messages)
     local result = {}
     for _, message in ipairs(messages) do
+        local blocks = {}
         if type(message.content) == 'string' then
-            result[#result + 1] = message
+            if message.content:find('%S') then
+                blocks[1] = {type='text', text=message.content}
+            end
         else
-            local blocks = {}
             for _, block in ipairs(message.content or {}) do
                 if block.type == 'image' or (block.type == 'text'
-                    and not (block.text or ''):find('^<system%-reminder>')) then
+                    and (block.text or ''):find('%S')
+                    and not block.text:find('^<system%-reminder>')) then
                     blocks[#blocks + 1] = block
                 end
             end
-            if #blocks > 0 then result[#result + 1] = {role=message.role, content=blocks} end
+        end
+        -- Removing a tool exchange can expose consecutive turns from one speaker.
+        -- Only merge the projected blocks; coding still needs the original turns.
+        if #blocks > 0 then
+            local last = result[#result]
+            if last and last.role == message.role then
+                local dest = last.content
+                local first = 1
+                if dest[#dest].type == 'text' and blocks[1].type == 'text' then
+                    dest[#dest] = {type='text', text=dest[#dest].text .. '\n\n' .. blocks[1].text}
+                    first = 2
+                end
+                table.move(blocks, first, #blocks, #dest + 1, dest)
+            else
+                result[#result + 1] = {role=message.role, content=blocks}
+            end
         end
     end
     return result

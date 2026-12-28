@@ -27,6 +27,36 @@ spec.describe('role selection', function()
         spec.equal(context.tools(nil,all),all)
     end)
 
+    spec.it('merges interrupted turns after filtering without changing the saved history', function()
+        local image = {type='image', source={type='base64', media_type='image/png', data='YWJj'}}
+        local messages = {
+            {role='user',content='first'},
+            {role='assistant',content={{type='tool_use',name='Read',id='r',input={}}}},
+            {role='user',content={{type='tool_result',tool_use_id='r',content='private-result'}}},
+            {role='user',content='retry'},
+            {role='assistant',content={{type='text',text='before'},{type='tool_use',id='s'}}},
+            {role='user',content={{type='tool_result',tool_use_id='s'},{type='text',text='  '}}},
+            {role='assistant',content='after'},
+            {role='user',content={{type='text',text='caption'},image}},
+            {role='assistant',content=''},
+            {role='user',content='follow-up'},
+        }
+        local history = require('xagent.context.role_context').history(messages)
+        local wire = require('xagent.llm.openai').convert_messages(history)
+        spec.equal(#wire,3)
+        spec.equal(wire[1].role,'user')
+        spec.equal(wire[1].content,'first\n\nretry')
+        spec.equal(wire[2].role,'assistant')
+        spec.equal(wire[2].content,'before\n\nafter')
+        spec.equal(wire[3].content[1].text,'caption')
+        spec.equal(wire[3].content[2].type,'image_url')
+        spec.equal(wire[3].content[3].text,'follow-up')
+        spec.equal(messages[1].content,'first')
+        spec.equal(messages[3].content[1].content,'private-result')
+        spec.equal(messages[5].content[1].text,'before')
+        spec.equal(#messages[8].content,2)
+    end)
+
     spec.it('keeps translation requests free of workspace data and restores coding history', function()
         local session = require('xagent.session.session')
         local tools = {{name='Read',description='local read',input_schema={type='object'}}}
