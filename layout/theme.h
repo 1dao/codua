@@ -2,6 +2,9 @@
 #define CODUA_LAYOUT_THEME_H
 
 #include "xui.h"
+#ifdef __APPLE__
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
 
 typedef struct {
     const char *name;
@@ -11,7 +14,7 @@ typedef struct {
 } codua_theme;
 
 const codua_theme *codua_theme_find(const char *name);
-bool codua_layout_path(wchar_t *path, size_t capacity);
+bool codua_layout_path(xui_path_char *path, size_t capacity);
 codua_theme codua_theme_load(const codua_theme *defaults);
 const codua_theme *codua_theme_preferred(const codua_theme *fallback);
 bool codua_theme_save_choice(const codua_theme *theme);

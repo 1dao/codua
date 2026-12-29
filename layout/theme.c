@@ -1,9 +1,16 @@
 #include "theme.h"
+#include <stdio.h>
 #include "json.h"
 #include "utils.h"
+#ifdef _WIN32
 #include "win32.h"
+typedef HANDLE palette_lock;
+#else
+#include <sys/file.h>
+#include <unistd.h>
+typedef FILE *palette_lock;
+#endif
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -94,17 +101,23 @@ static xui_color palette_color(uint32_t rgb)
     return (xui_color){(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, 255};
 }
 
-bool codua_layout_path(wchar_t *path, size_t capacity)
+bool codua_layout_path(xui_path_char *path, size_t capacity)
 {
+#ifdef _WIN32
     static const wchar_t filename[] = L"codua.layout.json";
     const DWORD len = GetModuleFileNameW(NULL, path, (DWORD)capacity);
     wchar_t *name = len && len < capacity ? wcsrchr(path, L'\\') : NULL;
     if (!name || (size_t)(name + 1 - path) + ARRAYSIZE(filename) > capacity) return false;
     memcpy(name + 1, filename, sizeof(filename));
+#else
+    static const char filename[] = "bin/codua.layout.json";
+    if (capacity < sizeof(filename)) return false;
+    memcpy(path, filename, sizeof(filename));
+#endif
     return true;
 }
 
-static json_doc *read_layout(const wchar_t *path)
+static json_doc *read_layout(const xui_path_char *path)
 {
     char *text;
     size_t len;
@@ -176,7 +189,7 @@ static codua_palette decode_palette(json_val *object)
     return palette;
 }
 
-static bool write_theme_metadata(const wchar_t *path, json_val *root, const char *name, json_val *value)
+static bool write_theme_metadata(const xui_path_char *path, json_val *root, const char *name, json_val *value)
 {
     if (!json_is_obj(root)) return false;
     json_val empty = {.type = JSON_OBJECT};
@@ -198,6 +211,7 @@ static bool write_theme_metadata(const wchar_t *path, json_val *root, const char
     return ok;
 }
 
+#ifdef _WIN32
 static HANDLE lock_palette_file(void)
 {
     HANDLE lock = CreateMutexW(NULL, FALSE, L"Local\\Codua.LayoutPalettes");
@@ -216,6 +230,23 @@ static void unlock_palette_file(HANDLE lock)
     CloseHandle(lock);
 }
 
+#else
+static palette_lock lock_palette_file(void)
+{
+    FILE *lock = fopen("bin/.codua.layout.lock", "a");
+    if (lock && flock(fileno(lock), LOCK_EX | LOCK_NB)) {
+        fclose(lock);
+        return NULL;
+    }
+    return lock;
+}
+
+static void unlock_palette_file(palette_lock lock)
+{
+    if (lock) fclose(lock);
+}
+#endif
+
 typedef struct {
     palette_json values[ARRAYSIZE(themes)];
     json_val keys[ARRAYSIZE(themes)];
@@ -226,6 +257,7 @@ typedef struct {
 static void read_legacy_palettes(legacy_palettes *legacy)
 {
     size_t count = 0;
+#ifdef _WIN32
     for (size_t i = 0; i < ARRAYSIZE(themes); ++i) {
         codua_palette palette;
         DWORD size = sizeof(palette.rgb);
@@ -237,14 +269,15 @@ static void read_legacy_palettes(legacy_palettes *legacy)
         legacy->members[count] = (json_member){&legacy->keys[count], &legacy->values[count].object};
         ++count;
     }
+#endif
     legacy->object = (json_val){.type = JSON_OBJECT, .as.object = {legacy->members, count}};
 }
 
 static bool save_palette(const char *name, const codua_palette *palette)
 {
-    wchar_t path[32768];
+    xui_path_char path[32768];
     if (!codua_layout_path(path, ARRAYSIZE(path))) return false;
-    HANDLE lock = lock_palette_file();
+    palette_lock lock = lock_palette_file();
     if (!lock) return false;
     json_doc *document = read_layout(path);
     json_val *root = json_doc_get_root(document);
@@ -282,9 +315,9 @@ static codua_theme with_palette(const codua_theme *defaults, const codua_palette
 
 codua_theme codua_theme_load(const codua_theme *defaults)
 {
-    wchar_t path[32768];
+    xui_path_char path[32768];
     if (!codua_layout_path(path, ARRAYSIZE(path))) return *defaults;
-    HANDLE lock = lock_palette_file();
+    palette_lock lock = lock_palette_file();
     json_doc *document = read_layout(path);
     json_val *root = json_doc_get_root(document);
     json_val *palettes = json_obj_get(json_obj_get(root, "metadata"), "codua_palettes");
@@ -302,7 +335,7 @@ codua_theme codua_theme_load(const codua_theme *defaults)
 
 const codua_theme *codua_theme_preferred(const codua_theme *fallback)
 {
-    wchar_t path[32768];
+    xui_path_char path[32768];
     if (!codua_layout_path(path, ARRAYSIZE(path))) return fallback;
     json_doc *document = read_layout(path);
     json_val *metadata = json_obj_get(json_doc_get_root(document), "metadata");
@@ -320,9 +353,9 @@ const codua_theme *codua_theme_preferred(const codua_theme *fallback)
 
 bool codua_theme_save_choice(const codua_theme *theme)
 {
-    wchar_t path[32768];
+    xui_path_char path[32768];
     if (!codua_layout_path(path, ARRAYSIZE(path))) return false;
-    HANDLE lock = lock_palette_file();
+    palette_lock lock = lock_palette_file();
     if (!lock) return false;
     json_doc *document = read_layout(path);
     json_val name = json_string(theme->name);
@@ -332,6 +365,7 @@ bool codua_theme_save_choice(const codua_theme *theme)
     return ok;
 }
 
+#ifdef _WIN32
 typedef struct {
     xui_window *window;
     const codua_theme *defaults;
@@ -456,3 +490,28 @@ bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_
     }
     return result == IDCANCEL;
 }
+
+#else
+int codua_palette_dialog(const wchar_t **labels, uint32_t *colors, size_t count);
+bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_fn apply,
+                      char *error, size_t capacity)
+{
+    const codua_theme *defaults = codua_theme_find(theme->name);
+    const wchar_t *labels[ARRAYSIZE(palette_fields)];
+    codua_palette palette;
+    for (size_t i = 0; i < ARRAYSIZE(palette_fields); ++i) {
+        labels[i] = palette_fields[i].label;
+        const xui_color *c = (const xui_color *)((const char *)theme + palette_fields[i].offset);
+        palette.rgb[i] = (c->r << 16) | (c->g << 8) | c->b;
+    }
+    int choice = codua_palette_dialog(labels, palette.rgb, ARRAYSIZE(labels));
+    if (!choice) return true;
+    if (choice == 2) memset(&palette, 0xff, sizeof(palette));
+    codua_theme next = with_palette(defaults, &palette);
+    if (!apply(window, &next, error, capacity)) return false;
+    *theme = next;
+    if (save_palette(theme->name, &palette)) return true;
+    snprintf(error, capacity, "无法保存自定义配色。");
+    return false;
+}
+#endif

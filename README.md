@@ -7,7 +7,7 @@ Codua is a desktop coding assistant built on Lua and xnet. It streams responses,
 | Interface | Implementation | Branch | Entry point |
 | --- | --- | --- | --- |
 | GUI | raygui and raylib | `main` | `scripts/xagent/gui.lua` |
-| Codua | Codua's own xui toolkit, with a native C interface on Windows that uses a JSON layout and a Lua interface | `main` | `bin/codua.exe` or `scripts/xagent/xui.lua` |
+| Codua | Native xui interface with a shared JSON layout on Windows and macOS, plus a Lua interface | `main` | `bin/codua.exe`, `bin/codua` or `scripts/xagent/xui.lua` |
 | WebView | HTML and JavaScript, using WebView2 on Windows and WKWebView on macOS | `ui_webview` | `scripts/xagent/webview.lua` |
 
 ## Agent features
@@ -136,7 +136,7 @@ make gui
 
 ### Codua (xui)
 
-On macOS, both make and make codua build xnet and tools/xui.so and generate the bin/codua launcher. It runs the Lua UI with AppKit and Metal. The C layout frontend currently requires Windows.
+On macOS, both `make` and `make codua` build the native `bin/codua` executable with the embedded xnet runtime, AppKit and Metal. It shares the Windows JSON layout and themes. The first build copies `layout/codua.layout.json` to `bin/`. Subsequent builds preserve local edits and theme preferences.
 
 ```sh
 make codua

@@ -21,9 +21,11 @@ ifeq ($(shell uname -s),Darwin)
 
 .DEFAULT_GOAL := codua
 .PHONY: codua
-codua: gui
-	printf '%s\n' '#!/bin/sh' 'cd "$$(dirname "$$0")/.." || exit 1' \
-		'exec ./bin/xnet scripts/xagent/xui.lua "$$@"' > bin/codua
-	chmod 755 bin/codua
+codua:
+	$(if $(wildcard core/3rd/libdeflate/libdeflate.h),,$(error Run git submodule update --init --recursive first))
+	$(MAKE) -C xui BUILD_MODE=release XNET_ROOT=../core embed
+	install -d bin
+	$(MAKE) -C core -f Makefile -f ../layout/Makefile BUILD_MODE=release WITH_XPROC=1 codua-macos
+	test -f bin/codua.layout.json || cp layout/codua.layout.json bin/codua.layout.json
 endif
 endif

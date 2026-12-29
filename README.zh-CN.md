@@ -7,7 +7,7 @@ Codua 是基于 Lua 和 xnet 的桌面编码助手，支持流式对话、工作
 | 界面 | 实现 | 分支 | 入口 |
 | --- | --- | --- | --- |
 | GUI | raygui 和 raylib | `main` | `scripts/xagent/gui.lua` |
-| Codua | 自研 xui。Windows 原生 C 界面使用 JSON 布局，也提供 Lua 界面 | `main` | `bin/codua.exe` 或 `scripts/xagent/xui.lua` |
+| Codua | 自研 xui。Windows 和 macOS 原生 C 界面共用 JSON 布局，也提供 Lua 界面 | `main` | `bin/codua.exe`、`bin/codua` 或 `scripts/xagent/xui.lua` |
 | WebView | HTML/JavaScript 界面，Windows 使用 WebView2，macOS 使用 WKWebView | `ui_webview` | `scripts/xagent/webview.lua` |
 
 ## Agent 特色
@@ -136,7 +136,7 @@ make gui
 
 ### Codua（xui）
 
-在 macOS 上，make 和 make codua 都会构建 xnet 和 tools/xui.so，并生成 bin/codua 启动脚本。它使用 AppKit 和 Metal 运行 Lua 界面。C 布局界面目前仅支持 Windows。
+在 macOS 上，`make` 和 `make codua` 都会构建原生可执行文件 `bin/codua`，内置 xnet 运行时，使用 AppKit 和 Metal，与 Windows 共用 JSON 布局和主题。首次构建会将 `layout/codua.layout.json` 复制到 `bin/`，再次构建会保留本地布局和配色。
 
 ```sh
 make codua

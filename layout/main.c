@@ -5,22 +5,26 @@
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include "3rd/minilua.h"
 #include "xlua/lua_xui.h"
 #include "../tools/codua_resources.h"
 
 static bool load_layout_file(xui_window *window, char *error, size_t capacity)
 {
-    wchar_t path[32768];
+    xui_path_char path[32768];
     if (!codua_layout_path(path, ARRAYSIZE(path))) {
         snprintf(error, capacity, "Could not locate codua.layout.json beside the executable");
         return false;
     }
     if (!xui_window_load_layout_file(window, path, error, capacity)) return false;
 
+#ifdef _WIN32
     const HICON icon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(CODUA_APP_ICON));
     if (icon) xui_window_set_icon(window, icon);
+#endif
     return true;
 }
 
@@ -69,6 +73,7 @@ static bool apply_theme(xui_window *window, const codua_theme *theme, char *erro
         xui_window_set_color(window, XUI_ROOT, theme->background);
 }
 
+#ifdef _WIN32
 static bool check_toolbar_resize(xui_window *window, xui_widget_id composer)
 {
     const xui_widget_id toolbar = xui_window_find(window, "composer_toolbar");
@@ -131,6 +136,12 @@ static bool check_native_colors(xui_window *window, const codua_theme *theme)
     DeleteDC(dc);
     return ok;
 }
+#else
+bool codua_check_appkit_colors(xui_window *window, const codua_theme *theme);
+bool codua_check_appkit_resize(xui_window *window, xui_widget_id composer);
+#define check_native_colors codua_check_appkit_colors
+#define check_toolbar_resize codua_check_appkit_resize
+#endif
 
 static bool check_view(xui_window *window, const codua_theme *theme)
 {
@@ -182,6 +193,7 @@ int codua_layout_preview(int argc, char **argv)
     const codua_theme theme = ok ? codua_theme_load(defaults) : *defaults;
     ok = ok && apply_theme(window, &theme, error, sizeof(error));
     if (ok && self_test) {
+#ifdef _WIN32
         // Like input-method helper windows, this window is outside the host tree.
         HWND helper = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
         ok = helper && PostMessageW(helper, WM_CLOSE, 0, 0) &&
@@ -191,6 +203,9 @@ int codua_layout_preview(int argc, char **argv)
             snprintf(error, sizeof(error), "Native message pump skipped a helper window");
             ok = false;
         }
+#else
+        ok = xui_window_step(window, 0, error, sizeof(error));
+#endif
         const char *names[] = {"classic", "light", "dark"};
         const xui_widget_id form = xui_window_find(window, "model_editor");
         ok = ok && xui_window_set_visible(window, form, true);
