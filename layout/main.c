@@ -12,6 +12,10 @@
 #include "xlua/lua_xui.h"
 #include "../tools/codua_resources.h"
 
+#ifdef __APPLE__
+bool codua_style_appkit_editor(xui_window *window);
+#endif
+
 static bool load_layout_file(xui_window *window, char *error, size_t capacity)
 {
     xui_path_char path[32768];
@@ -24,6 +28,11 @@ static bool load_layout_file(xui_window *window, char *error, size_t capacity)
 #ifdef _WIN32
     const HICON icon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(CODUA_APP_ICON));
     if (icon) xui_window_set_icon(window, icon);
+#elif defined(__APPLE__)
+    if (!codua_style_appkit_editor(window)) {
+        snprintf(error, capacity, "Could not style the AppKit composer");
+        return false;
+    }
 #endif
     return true;
 }

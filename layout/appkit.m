@@ -11,6 +11,18 @@
 static const size_t image_limit = 20 * 1024 * 1024;
 static char paste_key;
 
+bool codua_style_appkit_editor(xui_window *window)
+{
+    NSScrollView *scroll = (__bridge NSScrollView *)xui_window_native_control(window,
+        xui_window_find_slot(window, "editor"));
+    if (![scroll isKindOfClass:NSScrollView.class]) return false;
+    // The rounded composer panel already draws the border around the editor and toolbar.
+    scroll.borderType = NSNoBorder;
+    scroll.focusRingType = NSFocusRingTypeNone;
+    scroll.documentView.focusRingType = NSFocusRingTypeNone;
+    return true;
+}
+
 bool codua_attach_image_paste(xui_window *window)
 {
     NSScrollView *scroll = (__bridge NSScrollView *)xui_window_native_control(window,
@@ -170,10 +182,12 @@ bool codua_check_appkit_colors(xui_window *window, const codua_theme *theme)
 bool codua_check_appkit_resize(xui_window *window, xui_widget_id composer)
 {
     NSWindow *host = (__bridge NSWindow *)xui_window_native_handle(window);
-    NSView *editor = (__bridge NSView *)xui_window_native_control(window, composer);
+    NSScrollView *editor = (__bridge NSScrollView *)xui_window_native_control(window, composer);
     xui_widget_id status = xui_window_find(window, "composer_status");
     xui_rect before, after, bounds, model, send;
-    if (!editor || ![host standardWindowButton:NSWindowCloseButton].hidden ||
+    if (!editor || editor.borderType != NSNoBorder || editor.focusRingType != NSFocusRingTypeNone ||
+        editor.documentView.focusRingType != NSFocusRingTypeNone ||
+        ![host standardWindowButton:NSWindowCloseButton].hidden ||
         !xui_window_bounds(window, status, &before)) return false;
     NSRect frame = host.frame;
     frame.size.width -= 335;
