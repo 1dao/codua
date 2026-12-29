@@ -174,6 +174,12 @@ function View:show_history_search(visible)
 end
 
 function View:show_history_prompt(action)
+    if action and not self.history_prompt then
+        assert(self.window:push_shortcuts(self.composer))
+        assert(self.window:set_shortcut('escape', {}, 'history_cancel'))
+    elseif not action and not self.history_prompt then
+        return
+    end
     self.history_prompt = action
     local opening = action ~= nil
     local renaming = action == 'rename'
@@ -183,7 +189,6 @@ function View:show_history_prompt(action)
         end
         assert(self.window:find('activity'):set_visible(not opening))
         assert(self.window:find('actions'):set_visible(not opening))
-        assert(self.window:set_shortcut('escape', {}, opening and 'history_cancel' or nil))
         if opening then
             self.rename_title = assert(self.window:find('heading'):get_text())
             assert(self.history_edit:set_text(text.valid_utf8(self.history_items[self.token].title or ''):gsub('[%z\r\n]', ' ')))
@@ -191,7 +196,7 @@ function View:show_history_prompt(action)
         else
             if self.rename_title then assert(self.window:set_text('heading', self.rename_title)) end
             self.rename_title = nil
-            self.composer:focus()
+            assert(self.window:pop_shortcuts())
         end
         return
     end
@@ -200,7 +205,6 @@ function View:show_history_prompt(action)
     assert(self.history_form:set_visible(opening))
     assert(self.conversation:set_enabled(not opening))
     assert(self.new_button:set_enabled(not opening))
-    assert(self.window:set_shortcut('escape', {}, opening and 'history_cancel' or nil))
     if opening then
         assert(self.window:set_text('history_question', renaming and '输入会话名称' or '删除选中的会话？'))
         assert(self.window:set_text('history_confirm', renaming and '保存' or '删除'))
@@ -213,7 +217,7 @@ function View:show_history_prompt(action)
             self.history_cancel:focus()
         end
     else
-        self.composer:focus()
+        assert(self.window:pop_shortcuts())
     end
 end
 
@@ -291,37 +295,14 @@ function View:refresh_image_draft()
         local image = self.images[i]
         assert(slot.tile:set_visible(image ~= nil))
         assert(slot.preview:set_image(image and image.texture))
-        if image then
-            local scale = math.min(52 / image.width, 44 / image.height)
-            local width, height = image.width * scale, image.height * scale
-            assert(slot.preview:set_bounds((58 - width) / 2, (50 - height) / 2, width, height))
-        end
     end
     self:layout_welcome()
 end
 
-function View:layout_image_viewer()
-    local _, _, width, height = self.image_viewer:bounds()
-    local image = self.zoomed_image
-    if image.view_width == width and image.view_height == height then return end
-    image.view_width, image.view_height = width, height
-    local scale = math.max(0, math.min((width - 48) / image.width, (height - 70) / image.height))
-    local w, h = image.width * scale, image.height * scale
-    assert(self.image_viewer_picture:set_bounds((width - w) / 2, 46 + (height - 70 - h) / 2, w, h))
-end
-
 function View:handle_image_viewer(event)
     if not self.image_viewer then return false end
-    if self.zoomed_image then
-        if event.action == 'chat.close_image' then
-            local focus = self.zoomed_image.focus
-            self.zoomed_image = nil
-            assert(self.image_viewer:set_visible(false))
-            assert(self.image_viewer_picture:set_image(nil))
-            assert(self.body:set_visible(true))
-            assert(self.window:set_shortcut('escape', {}, nil))
-            focus:focus()
-        end
+    if self.image_viewer:handle(event) then
+        if not self.image_viewer.visible then self.zoomed_image = nil end
         return true
     end
     if self.history_prompt then return false end
@@ -336,14 +317,8 @@ function View:handle_image_viewer(event)
     end
     if not image then return true end
     local position, limit = self.transcript:scroll_position()
-    self.zoomed_image = {width = image.width, height = image.height, focus = focus,
-        follow = position and limit - position <= 0.5}
-    assert(self.image_viewer_picture:set_image(image.texture))
-    assert(self.body:set_visible(false))
-    assert(self.image_viewer:set_visible(true))
-    assert(self.window:set_shortcut('escape', {}, 'chat.close_image'))
-    self:layout_image_viewer()
-    self.image_viewer_close:focus()
+    self.zoomed_image = {follow = position and limit - position <= 0.5}
+    assert(self.image_viewer:open(image.texture, focus))
     return true
 end
 
@@ -547,9 +522,16 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     local window, set_native_theme, take_image_paste, image_texture, read_dropped_image
     if native_theme then
         local restored_theme
-        window, set_native_theme, take_image_paste, image_texture, read_dropped_image, restored_theme =
-            xui.open(native_theme, true)
+        window, set_native_theme, restored_theme = xui.open(native_theme, true)
         assert(window, set_native_theme)
+        assert(window:enable_image_paste('editor'))
+        take_image_paste = function()
+            local data, err = window:take_image_paste('editor')
+            if err then return nil, '无法读取剪贴板图片。' end
+            return data
+        end
+        image_texture = function(bytes) return window:image_texture(bytes) end
+        read_dropped_image = require('xui').read_image_file
         native_theme = restored_theme or native_theme
     else window = assert(xui.open(940, 650, 'Codua · Lua UI')) end
     local function apply_selection_color()
@@ -584,9 +566,11 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
         view.transcript_panel = assert(window:find('transcript_frame'))
         view.image_draft = assert(window:find('image_draft'))
         view.body = assert(window:find('body'))
-        view.image_viewer = assert(window:find('image_viewer'))
-        view.image_viewer_picture = assert(window:find('image_viewer_picture'))
-        view.image_viewer_close = assert(window:find('image_viewer_close'))
+        view.image_viewer = require('xui.helpers').image_viewer(window, {
+            panel = assert(window:find('image_viewer')), picture = assert(window:find('image_viewer_picture')),
+            close = assert(window:find('image_viewer_close')), content = view.body, action = 'chat.close_image',
+            insets = {left = 24, right = 24, top = 46, bottom = 24},
+        })
         view.transcript_images = {}
         view.images, view.image_tiles = {}, {}
         view.take_image_paste, view.image_texture = take_image_paste, image_texture
@@ -595,6 +579,7 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
         for i = 1, 4 do
             view.image_tiles[i] = {tile = assert(window:find('image_tile_' .. i)),
                 preview = assert(window:find('image_preview_' .. i))}
+            assert(view.image_tiles[i].preview:set_image_fit('contain'))
         end
         view.welcome = assert(window:find('welcome'))
         view.welcome_actions = assert(window:find('welcome_actions'))
@@ -644,7 +629,7 @@ function View:step()
         if self.native_menu.model_editor.draft then
             self.native_menu.model_editor:layout()
         elseif self.zoomed_image then
-            self:layout_image_viewer()
+            self.image_viewer:layout()
         else
             self:layout_welcome()
             self:poll_image_paste()

@@ -117,41 +117,9 @@ bool codua_layout_path(xui_path_char *path, size_t capacity)
     return true;
 }
 
-static json_doc *read_layout(const xui_path_char *path)
-{
-    char *text;
-    size_t len;
-    if (xui_read_file(path, XUI_LAYOUT_MAX_BYTES, &text, &len) != XUI_FILE_OK) return NULL;
-    json_doc *document = json_read(text, len, NULL);
-    free(text);
-    return document;
-}
-
 static json_val json_string(const char *text)
 {
     return (json_val){.type = JSON_STRING, .as.string = {text, strlen(text)}};
-}
-
-/* Only new members need separate storage. Existing members belong to the document. */
-static bool set_member(json_val *object, json_val *key, json_val *value, json_member **storage)
-{
-    json_member *members = object->as.object.members;
-    size_t count = object->as.object.count;
-    for (size_t i = 0; i < count; ++i) {
-        if (json_equals_str(members[i].key, key->as.string.ptr)) {
-            members[i].value = value;
-            members[i].key->next = value;
-            return true;
-        }
-    }
-    *storage = malloc((count + 1) * sizeof(**storage));
-    if (!*storage) return false;
-    if (count) memcpy(*storage, members, count * sizeof(**storage));
-    (*storage)[count] = (json_member){key, value};
-    key->next = value;
-    object->as.object.members = *storage;
-    object->as.object.count = count + 1;
-    return true;
 }
 
 typedef struct {
@@ -187,28 +155,6 @@ static codua_palette decode_palette(json_val *object)
         }
     }
     return palette;
-}
-
-static bool write_theme_metadata(const xui_path_char *path, json_val *root, const char *name, json_val *value)
-{
-    if (!json_is_obj(root)) return false;
-    json_val empty = {.type = JSON_OBJECT};
-    json_val *metadata = json_obj_get(root, "metadata");
-    if (metadata && !json_is_obj(metadata)) return false;
-    if (!metadata) metadata = &empty;
-
-    json_val metadata_key = json_string("metadata");
-    json_val key = json_string(name);
-    json_member *root_storage = NULL, *metadata_storage = NULL;
-    bool ok = set_member(metadata, &key, value, &metadata_storage) &&
-        (metadata != &empty || set_member(root, &metadata_key, metadata, &root_storage));
-    size_t len;
-    char *text = ok ? json_write_pretty(root, &len) : NULL;
-    ok = text && len <= XUI_LAYOUT_MAX_BYTES && xui_write_file_atomic(path, text, len);
-    free(text);
-    free(metadata_storage);
-    free(root_storage);
-    return ok;
 }
 
 #ifdef _WIN32
@@ -279,9 +225,9 @@ static bool save_palette(const char *name, const codua_palette *palette)
     if (!codua_layout_path(path, ARRAYSIZE(path))) return false;
     palette_lock lock = lock_palette_file();
     if (!lock) return false;
-    json_doc *document = read_layout(path);
+    json_doc *document = xui_layout_read_document(path);
     json_val *root = json_doc_get_root(document);
-    json_val *palettes = json_obj_get(json_obj_get(root, "metadata"), "codua_palettes");
+    json_val *palettes = xui_layout_metadata(root, "codua_palettes");
     legacy_palettes legacy;
     if (!palettes) {
         read_legacy_palettes(&legacy);
@@ -290,11 +236,11 @@ static bool save_palette(const char *name, const codua_palette *palette)
     palette_json encoded;
     encode_palette(&encoded, palette);
     json_val key = json_string(name);
-    json_member *storage = NULL;
+    json_val updated = {0};
     bool ok = json_is_obj(root) && json_is_obj(palettes) &&
-        set_member(palettes, &key, &encoded.object, &storage) &&
-        write_theme_metadata(path, root, "codua_palettes", palettes);
-    free(storage);
+        xui_layout_overlay(&updated, palettes, &key, &encoded.object) &&
+        xui_layout_write_metadata(path, root, "codua_palettes", &updated);
+    free(updated.as.object.members);
     json_doc_free(document);
     unlock_palette_file(lock);
     return ok;
@@ -318,14 +264,14 @@ codua_theme codua_theme_load(const codua_theme *defaults)
     xui_path_char path[32768];
     if (!codua_layout_path(path, ARRAYSIZE(path))) return *defaults;
     palette_lock lock = lock_palette_file();
-    json_doc *document = read_layout(path);
+    json_doc *document = xui_layout_read_document(path);
     json_val *root = json_doc_get_root(document);
-    json_val *palettes = json_obj_get(json_obj_get(root, "metadata"), "codua_palettes");
+    json_val *palettes = xui_layout_metadata(root, "codua_palettes");
     legacy_palettes legacy;
     if (!palettes && json_is_obj(root)) {
         read_legacy_palettes(&legacy);
         palettes = &legacy.object;
-        if (lock && json_obj_size(palettes)) write_theme_metadata(path, root, "codua_palettes", palettes);
+        if (lock && json_obj_size(palettes)) xui_layout_write_metadata(path, root, "codua_palettes", palettes);
     }
     const codua_palette palette = decode_palette(json_obj_get(palettes, defaults->name));
     json_doc_free(document);
@@ -337,9 +283,8 @@ const codua_theme *codua_theme_preferred(const codua_theme *fallback)
 {
     xui_path_char path[32768];
     if (!codua_layout_path(path, ARRAYSIZE(path))) return fallback;
-    json_doc *document = read_layout(path);
-    json_val *metadata = json_obj_get(json_doc_get_root(document), "metadata");
-    json_val *saved = json_obj_get(metadata, "codua_theme");
+    json_doc *document = xui_layout_read_document(path);
+    json_val *saved = xui_layout_metadata(json_doc_get_root(document), "codua_theme");
     const codua_theme *theme = NULL;
     for (size_t i = 0; i < ARRAYSIZE(themes); ++i) {
         if (json_equals_str(saved, themes[i].name)) {
@@ -357,9 +302,9 @@ bool codua_theme_save_choice(const codua_theme *theme)
     if (!codua_layout_path(path, ARRAYSIZE(path))) return false;
     palette_lock lock = lock_palette_file();
     if (!lock) return false;
-    json_doc *document = read_layout(path);
+    json_doc *document = xui_layout_read_document(path);
     json_val name = json_string(theme->name);
-    const bool ok = write_theme_metadata(path, json_doc_get_root(document), "codua_theme", &name);
+    const bool ok = xui_layout_write_metadata(path, json_doc_get_root(document), "codua_theme", &name);
     json_doc_free(document);
     unlock_palette_file(lock);
     return ok;
@@ -375,31 +320,18 @@ typedef struct {
     codua_palette saved, selected, default_colors;
 } palette_dialog;
 
-static const char *preview_palette(void *context, const char *const *values, size_t count)
+static const char *apply_palette(void *context, const uint32_t *colors, size_t count, bool save)
 {
     palette_dialog *state = context;
     codua_palette palette;
-    for (size_t i = 0; i < count; ++i) {
-        const char *value = values[i];
-        uint32_t rgb = UINT32_MAX;
-        if (*value && (strlen(value) != 7 || *value != '#' || !xui_parse_hex(value + 1, 6, &rgb)))
-            return "请输入 #RRGGBB 格式的颜色，或留空使用默认值。";
-        palette.rgb[i] = rgb == state->default_colors.rgb[i] ? UINT32_MAX : rgb;
-    }
+    for (size_t i = 0; i < count; ++i)
+        palette.rgb[i] = colors[i] == state->default_colors.rgb[i] ? UINT32_MAX : colors[i];
     codua_theme next = with_palette(state->defaults, &palette);
     next.widgets.tree.text_selection = state->selection;
     if (!state->apply(state->window, &next, state->error, state->capacity)) return "无法预览配色。";
     state->selected = palette;
-    return NULL;
-}
-
-static const char *submit_palette(void *context, const char *const *values, size_t count)
-{
-    palette_dialog *state = context;
-    const char *error = preview_palette(context, values, count);
-    if (error) return error;
-    if (memcmp(&state->saved, &state->selected, sizeof(state->saved)) &&
-        !save_palette(state->defaults->name, &state->selected)) return "无法将配色保存到 codua.layout.json。";
+    if (save && memcmp(&state->saved, &palette, sizeof(palette)) &&
+        !save_palette(state->defaults->name, &palette)) return "无法将配色保存到 codua.layout.json。";
     return NULL;
 }
 
@@ -411,8 +343,7 @@ bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_
     if (!defaults || !xui_window_get_theme(window, &current)) return false;
     palette_dialog state = {.window = window, .defaults = defaults, .apply = apply,
         .error = error, .capacity = capacity, .selection = current.tree.text_selection};
-    xui_form_field fields[ARRAYSIZE(palette_fields)];
-    char initial[ARRAYSIZE(fields)][8], reset[ARRAYSIZE(fields)][8];
+    xui_palette_field fields[ARRAYSIZE(palette_fields)];
     for (size_t i = 0; i < ARRAYSIZE(fields); ++i) {
         xui_color base, effective;
         memcpy(&base, (const char *)defaults + palette_fields[i].offset, sizeof(base));
@@ -421,22 +352,17 @@ bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_
         const uint32_t value = (effective.r << 16) | (effective.g << 8) | effective.b;
         state.default_colors.rgb[i] = rgb;
         state.saved.rgb[i] = value == rgb ? UINT32_MAX : value;
-        snprintf(initial[i], sizeof(initial[i]), "#%06X", (unsigned)value);
-        snprintf(reset[i], sizeof(reset[i]), "#%06X", (unsigned)rgb);
-        fields[i] = (xui_form_field){.label = palette_fields[i].label, .value = initial[i],
-            .color_swatch = true, .reset_value = reset[i]};
+        fields[i] = (xui_palette_field){palette_fields[i].label, value, rgb};
     }
-    const xui_form form = {.title = "编辑当前配色（留空使用默认）", .fields = fields,
-        .field_count = ARRAYSIZE(fields), .accept = "保存", .cancel = "取消",
-        .reset = "恢复默认配色", .apply = "预览（回车）", .context = &state,
-        .preview = preview_palette, .submit = submit_palette, .preview_on_enter = true};
-    const xui_form_result result = xui_window_show_form(window, &form, error, capacity);
+    const xui_palette_editor editor = {.title = "编辑当前配色（留空使用默认）", .fields = fields,
+        .count = ARRAYSIZE(fields), .accept = "保存", .cancel = "取消",
+        .invalid_color = "请输入 #RRGGBB 格式的颜色，或留空使用默认值。",
+        .reset = "恢复默认配色", .apply = "预览（回车）", .context = &state, .update = apply_palette};
+    const xui_form_result result = xui_window_edit_palette(window, &editor, error, capacity);
     if (result == XUI_FORM_ACCEPTED) {
         *theme = with_palette(defaults, &state.selected);
         theme->widgets.tree.text_selection = state.selection;
         return true;
     }
-    codua_theme original = *theme;
-    original.widgets.tree.text_selection = state.selection;
-    return apply(window, &original, error, capacity) && result == XUI_FORM_CANCELLED;
+    return result == XUI_FORM_CANCELLED;
 }

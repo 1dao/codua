@@ -248,8 +248,8 @@ return {
         local open = native_view.open
         native_view.open = function(theme, restore_theme)
             assert(restore_theme)
-            local set_theme, take_paste, image_texture, read_dropped_image, effective_theme
-            window, set_theme, take_paste, image_texture, read_dropped_image, effective_theme = open(theme)
+            local set_theme, effective_theme
+            window, set_theme, effective_theme = open(theme)
             assert(window, set_theme)
             return setmetatable({
                 find = function(_, id)
@@ -295,6 +295,13 @@ return {
                     if pick[4] then assert(items[pick[4]].checked) end
                     return pick[3]
                 end,
+                push_shortcuts = function(_, focus)
+                    -- The transcript above is wrapped to inspect rendered rows.
+                    return window:push_shortcuts(type(focus) == 'table' and window:find('transcript') or focus)
+                end,
+                take_image_paste = function(_, id)
+                    return table.remove(paste_queue, 1) or window:take_image_paste(id)
+                end,
                 poll_event = function()
                     local event = send
                     send = nil
@@ -309,9 +316,7 @@ return {
                 end
                 palette_opened = true
                 return true
-            end, function()
-                return table.remove(paste_queue, 1) or take_paste()
-            end, image_texture, read_dropped_image, effective_theme
+            end, effective_theme
         end
         local workspace = require('xagent.ui.workspace_directory')
         workspace.load_last = utils.cwd
@@ -434,14 +439,14 @@ return {
             paste_queue = {png, png}
             phase = 'image_draft'
         elseif phase == 'image_draft' then
-            local _, _, width, height = window:find('image_preview_2'):bounds()
+            local _, _, width, height = window:find('image_preview_2'):image_bounds()
             assert(width == 52 and height == 39)
             local _, _, _, viewport = window:find('transcript_frame'):bounds()
             assert(viewport < transcript_height)
             send = {type = 'click', action = 'chat.open_draft_image_2'}
             phase = 'draft_image_viewer'
         elseif phase == 'draft_image_viewer' then
-            local _, _, width, height = window:find('image_viewer_picture'):bounds()
+            local _, _, width, height = window:find('image_viewer_picture'):image_bounds()
             assert(width > 128 and math.abs(width / height - 4 / 3) < 0.001)
             assert(window:find('image_viewer_close'):has_focus())
             send = {type = 'shortcut', action = 'chat.close_image'}

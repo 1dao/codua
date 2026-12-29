@@ -1,5 +1,4 @@
 #include "theme.h"
-#include "image.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -264,23 +263,6 @@ static int set_layout_theme(lua_State *lua)
     return 1;
 }
 
-static int take_editor_image(lua_State *lua)
-{
-    xui_window *window = *(xui_window **)lua_touserdata(lua, lua_upvalueindex(1));
-    int count = _xui_lua_take_image_paste(lua, window, xui_window_find(window, "editor"));
-    if (count == 2) {
-        lua_pop(lua, 1);
-        lua_pushliteral(lua, "无法读取剪贴板图片。");
-    }
-    return count;
-}
-
-static int image_texture(lua_State *lua)
-{
-    int count = _xui_lua_image_texture(lua, lua_upvalueindex(1), 1);
-    return count == 3 ? count : 0;
-}
-
 static int open_layout_window(lua_State *lua)
 {
     const char *theme_name = luaL_optstring(lua, 1, "classic");
@@ -292,8 +274,7 @@ static int open_layout_window(lua_State *lua)
     *handle = xui_window_open(940, 650, "Codua");
     const bool loaded = *handle && load_layout_file(*handle, error, sizeof(error));
     const codua_theme theme = loaded ? codua_theme_load(defaults) : *defaults;
-    if (!loaded || !apply_theme(*handle, &theme, error, sizeof(error)) ||
-        !xui_window_enable_image_paste(*handle, xui_window_find(*handle, "editor"))) {
+    if (!loaded || !apply_theme(*handle, &theme, error, sizeof(error))) {
         xui_window_destroy(*handle);
         *handle = NULL;
         lua_pushnil(lua);
@@ -304,13 +285,8 @@ static int open_layout_window(lua_State *lua)
     codua_theme *current = lua_newuserdatauv(lua, sizeof(*current), 0);
     *current = theme;
     lua_pushcclosure(lua, set_layout_theme, 2);
-    lua_pushvalue(lua, -2);
-    lua_pushcclosure(lua, take_editor_image, 1);
-    lua_pushvalue(lua, -3);
-    lua_pushcclosure(lua, image_texture, 1);
-    lua_pushcfunction(lua, _xui_lua_read_image_file);
     lua_pushstring(lua, theme.name);
-    return 6;
+    return 3;
 }
 
 int luaopen_codua_native_view(lua_State *lua)

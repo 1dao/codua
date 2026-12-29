@@ -107,6 +107,7 @@ function Editor:open(key)
     assert(self:widget('alternate'):set_visible(alternate ~= nil))
     if alternate then self:set('alternate', alternate[1]) end
     self:select_type(auth_type)
+    assert(self.window:push_shortcuts())
     assert(self.menu.view.body:set_visible(false))
     assert(self:widget('editor'):set_visible(true))
     assert(self.window:set_shortcut('escape', {}, 'model.cancel'))
@@ -120,10 +121,10 @@ function Editor:close()
     if not self.draft then return end
     login.cancel()
     self.draft = nil
-    assert(self.window:set_shortcut('escape', {}, nil))
     assert(self:widget('editor'):set_visible(false))
     assert(self.menu.view.body:set_visible(true))
     assert(self.menu.tree:set_selection(nil))
+    assert(self.window:pop_shortcuts())
 end
 
 function Editor:login_account(account)
