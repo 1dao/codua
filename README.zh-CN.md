@@ -136,14 +136,12 @@ make gui
 
 ### Codua（xui）
 
-macOS 使用 xui 的 AppKit 和 Metal 后端，通过 Lua 入口运行。子模块会生成 `xui/bin/lua/xui.so`。
+在 macOS 上，make 和 make codua 都会构建 xnet 和 tools/xui.so，并生成 bin/codua 启动脚本。它使用 AppKit 和 Metal 运行 Lua 界面。C 布局界面目前仅支持 Windows。
 
 ```sh
-make -C xui XNET_ROOT=../core lua
-./bin/xnet scripts/xagent/xui.lua
+make codua
+./bin/codua
 ```
-
-当前根目录的 `codua` 原生 C 构建目标仅支持 Windows。更多 xui 构建和离线自测命令见 [xui 界面说明](tools/codua_xui.md)。
 
 ## WebView（`ui_webview` 分支）
 

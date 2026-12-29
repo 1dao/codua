@@ -136,14 +136,12 @@ make gui
 
 ### Codua (xui)
 
-On macOS, the Lua entry point uses xui's AppKit and Metal backend. The submodule builds `xui/bin/lua/xui.so`.
+On macOS, both make and make codua build xnet and tools/xui.so and generate the bin/codua launcher. It runs the Lua UI with AppKit and Metal. The C layout frontend currently requires Windows.
 
 ```sh
-make -C xui XNET_ROOT=../core lua
-./bin/xnet scripts/xagent/xui.lua
+make codua
+./bin/codua
 ```
-
-The root `codua` target for the native C application is available on Windows. For more xui build and offline test commands, see the [xui interface guide](tools/codua_xui.md).
 
 ## WebView (`ui_webview` branch)
 

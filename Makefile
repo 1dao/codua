@@ -18,5 +18,12 @@ gui: xnet
 ifeq ($(shell uname -s),Darwin)
 	$(MAKE) -C xui XNET_ROOT=../core lua
 	install -m 755 xui/bin/lua/xui.so tools/xui.so
+
+.DEFAULT_GOAL := codua
+.PHONY: codua
+codua: gui
+	printf '%s\n' '#!/bin/sh' 'cd "$$(dirname "$$0")/.." || exit 1' \
+		'exec ./bin/xnet scripts/xagent/xui.lua "$$@"' > bin/codua
+	chmod 755 bin/codua
 endif
 endif
