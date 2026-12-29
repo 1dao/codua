@@ -763,9 +763,9 @@ return {
             assert(window:find('inspector_refresh'):focus())
             log_record = api_log.begin({session_id = assert(log_session_id), url = 'http://127.0.0.1:1/v1', model = 'offline', body = 'test-request'})
             phase = 'logs_pending'
-        elseif phase == 'logs_pending' and window:find('inspector_tree'):set_selection(tostring(log_record.seq)) then
+        elseif phase == 'logs_pending' and window:find('inspector_tree'):set_selection(tostring(log_record.id)) then
             assert(window:find('inspector_description'):get_text() == '有请求进行中')
-            send = {type = 'select', action = 'chat.inspector_select', node_id = tostring(log_record.seq)}
+            send = {type = 'select', action = 'chat.inspector_select', node_id = tostring(log_record.id)}
             phase = 'log_detail'
         elseif phase == 'log_detail' then
             local detail = window:get_edit_text('inspector_detail')
@@ -781,7 +781,7 @@ return {
             send = {type = 'click', action = 'chat.inspector_action'}
             phase = 'log_back'
         elseif phase == 'log_back' then
-            assert(window:find('inspector_tree'):set_selection(tostring(log_record.seq)))
+            assert(window:find('inspector_tree'):set_selection(tostring(log_record.id)))
             assert(not window:find('inspector_action'):focus())
             send = {type = 'click', action = 'chat.workspace.pick'}
             phase = 'workspace_mcp'

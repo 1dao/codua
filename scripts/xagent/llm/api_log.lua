@@ -29,7 +29,7 @@ local RAW_MAX_BYTES       = 4000000    -- safety cap on the stored raw response 
 
 local logs = {}  -- keyed by stable session ID across reloads
 -- Keep IDs unique so stale inspector actions cannot select another request.
-local seq = 0
+local next_id = 0  -- Keep stale UI selections unique across sessions and clears.
 
 -- Truncate `s` to at most `max` bytes WITHOUT splitting a UTF-8 sequence.
 -- Returns (prefix, truncated?) where truncated is true iff bytes were dropped.
@@ -98,7 +98,10 @@ end
 -- Returns the entry table; pass it back to M.finish / M.fail / M.set_status.
 function M.begin(info)
     info = info or {}
-    seq = seq + 1
+    local key = info.session_id or false
+    local entries = logs[key] or {}
+    local last = entries[#entries]
+    next_id = next_id + 1
     local body = tostring(info.body or '')
     local req_truncated = false
     if #body > REQ_MAX_BYTES then
@@ -106,7 +109,8 @@ function M.begin(info)
         req_truncated = true
     end
     local rec = {
-        seq           = seq,
+        id            = next_id,
+        seq           = last and last.seq + 1 or 1,
         ts            = os.time(),
         started_clock = os.clock(),
         model         = info.model,
@@ -135,8 +139,6 @@ function M.begin(info)
         _raw          = {},
         raw_bytes     = 0,
     }
-    local key = info.session_id or false
-    local entries = logs[key] or {}
     logs[key] = entries
     entries[#entries + 1] = rec
     while #entries > MAX_ENTRIES do table.remove(entries, 1) end

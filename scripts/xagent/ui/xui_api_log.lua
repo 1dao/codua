@@ -18,7 +18,7 @@ local function catalog(session_id)
         local label = string.format('#%d  %s  %s', rec.seq, os.date('%H:%M:%S', rec.ts), status(rec))
         if not rec.done then fields[2] = 'pending' end
         if rec.status then label = label .. ' · ' .. rec.status end
-        fields[#fields + 1] = tostring(rec.seq)
+        fields[#fields + 1] = tostring(rec.id)
         fields[#fields + 1] = label
     end
     return fields
@@ -75,7 +75,7 @@ function M.request(fields, session_id)
     if action == 'logs' then return catalog(session_id) end
     if action == 'log-clear' then api_log.clear(session_id); return catalog(session_id) end
     for _, rec in ipairs(api_log.list(session_id)) do
-        if rec.seq == id then
+        if rec.id == id then
             if action == 'log-read' then
                 return {'ok', summary(rec), preview(request_text(rec)), preview(response_text(rec))}
             elseif action == 'log-request' then
