@@ -1,5 +1,5 @@
 #include "theme.h"
-#include "images.h"
+#include "image.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -11,10 +11,6 @@
 #include "3rd/minilua.h"
 #include "xlua/lua_xui.h"
 #include "../tools/codua_resources.h"
-
-#ifdef __APPLE__
-bool codua_style_appkit_editor(xui_window *window);
-#endif
 
 static bool load_layout_file(xui_window *window, char *error, size_t capacity)
 {
@@ -28,12 +24,12 @@ static bool load_layout_file(xui_window *window, char *error, size_t capacity)
 #ifdef _WIN32
     const HICON icon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(CODUA_APP_ICON));
     if (icon) xui_window_set_icon(window, icon);
-#elif defined(__APPLE__)
-    if (!codua_style_appkit_editor(window)) {
-        snprintf(error, capacity, "Could not style the AppKit composer");
+#endif
+    // User layouts saved before the borderless option still draw the composer frame.
+    if (!xui_window_set_edit_borderless(window, xui_window_find_slot(window, "editor"), true)) {
+        snprintf(error, capacity, "Could not style the composer");
         return false;
     }
-#endif
     return true;
 }
 
@@ -268,6 +264,23 @@ static int set_layout_theme(lua_State *lua)
     return 1;
 }
 
+static int take_editor_image(lua_State *lua)
+{
+    xui_window *window = *(xui_window **)lua_touserdata(lua, lua_upvalueindex(1));
+    int count = _xui_lua_take_image_paste(lua, window, xui_window_find(window, "editor"));
+    if (count == 2) {
+        lua_pop(lua, 1);
+        lua_pushliteral(lua, "无法读取剪贴板图片。");
+    }
+    return count;
+}
+
+static int image_texture(lua_State *lua)
+{
+    int count = _xui_lua_image_texture(lua, lua_upvalueindex(1), 1);
+    return count == 3 ? count : 0;
+}
+
 static int open_layout_window(lua_State *lua)
 {
     const char *theme_name = luaL_optstring(lua, 1, "classic");
@@ -279,7 +292,8 @@ static int open_layout_window(lua_State *lua)
     *handle = xui_window_open(940, 650, "Codua");
     const bool loaded = *handle && load_layout_file(*handle, error, sizeof(error));
     const codua_theme theme = loaded ? codua_theme_load(defaults) : *defaults;
-    if (!loaded || !apply_theme(*handle, &theme, error, sizeof(error)) || !codua_attach_image_paste(*handle)) {
+    if (!loaded || !apply_theme(*handle, &theme, error, sizeof(error)) ||
+        !xui_window_enable_image_paste(*handle, xui_window_find(*handle, "editor"))) {
         xui_window_destroy(*handle);
         *handle = NULL;
         lua_pushnil(lua);
@@ -291,10 +305,10 @@ static int open_layout_window(lua_State *lua)
     *current = theme;
     lua_pushcclosure(lua, set_layout_theme, 2);
     lua_pushvalue(lua, -2);
-    lua_pushcclosure(lua, codua_take_image_paste, 1);
+    lua_pushcclosure(lua, take_editor_image, 1);
     lua_pushvalue(lua, -3);
-    lua_pushcclosure(lua, codua_image_texture, 1);
-    lua_pushcfunction(lua, codua_read_dropped_image);
+    lua_pushcclosure(lua, image_texture, 1);
+    lua_pushcfunction(lua, _xui_lua_read_image_file);
     lua_pushstring(lua, theme.name);
     return 6;
 }

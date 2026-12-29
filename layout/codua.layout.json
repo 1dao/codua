@@ -67,7 +67,7 @@
                 {"type": "panel", "id": "composer", "theme": "composer", "left": 0, "right": 0, "bottom": 13, "height": 142,
                   "children": [
                     {"type": "edit", "id": "editor", "theme": "field", "left": 12, "right": 12, "top": 15, "height": 74,
-                      "mode": "multiline", "scrollbar": "auto", "placeholder": "问点什么，或描述一个任务…   @ 引用文件"},
+                      "mode": "multiline", "borderless": true, "scrollbar": "auto", "placeholder": "问点什么，或描述一个任务…   @ 引用文件"},
                     {"type": "panel", "id": "composer_toolbar", "left": 10, "right": 12, "top": 94, "height": 30, "flow": "row", "gap": 8,
                       "children": [
                         {"type": "button", "id": "attach", "theme": "attach", "width": 30, "radius": 6, "text": "+", "on_click": "chat.attach"},

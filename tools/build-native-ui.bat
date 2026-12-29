@@ -69,7 +69,7 @@ exit /b 0
 set "APP_OBJ=%OBJ%\codua"
 call :prepare_objects "%APP_OBJ%" || exit /b 1
 cl %CFLAGS% %XNET_WARNINGS% %XNET_FLAGS% %XNET_INCS% /Ixui /DCODUA_LAYOUT_UI /DXUI_LUA_STATIC /c /Fo"%APP_OBJ%\\" ^
-    tools\codua_xui_main.c layout\main.c layout\theme.c layout\images.c tools\codua_lua_xui.c xui\xlua\lua_xui_markdown.c || exit /b 1
+    tools\codua_xui_main.c layout\main.c layout\theme.c tools\codua_lua_xui.c xui\xlua\lua_xui_markdown.c || exit /b 1
 link /nologo /MANIFEST:NO /OUT:"%OBJ%\codua.exe" "%APP_OBJ%\*.obj" ^
     "%RUNTIME_OBJ%\*.obj" "%RUNTIME_OBJ%\mbedtls\*.obj" "%RUNTIME_OBJ%\libdeflate\*.obj" ^
     "%OBJ%\codua.res" "%XUI_LIB%" %XNET_LIBS% %XUI_LIBS% windowscodecs.lib || exit /b 1

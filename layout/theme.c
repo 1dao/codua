@@ -77,19 +77,19 @@ const codua_theme *codua_theme_find(const char *name)
 /* Legacy registry palettes use this order. UINT32_MAX means to use the built-in color. */
 static const struct {
     const char *key;
-    const wchar_t *label;
+    const char *label;
     size_t offset;
 } palette_fields[] = {
-    {"background", L"聊天背景", offsetof(codua_theme, background)},
-    {"sidebar", L"侧栏背景", offsetof(codua_theme, sidebar)},
-    {"field", L"输入框背景", offsetof(codua_theme, field)},
-    {"outline", L"边框", offsetof(codua_theme, widgets.control.outline)},
-    {"title", L"标题栏背景", offsetof(codua_theme, title)},
-    {"heading", L"主要文字", offsetof(codua_theme, heading)},
-    {"send", L"发送按钮", offsetof(codua_theme, send)},
-    {"send_text", L"发送按钮文字", offsetof(codua_theme, send_text)},
-    {"selected", L"消息气泡与选中背景", offsetof(codua_theme, widgets.tree.selected)},
-    {"chat_text", L"聊天与列表文字", offsetof(codua_theme, widgets.tree.text)},
+    {"background", "聊天背景", offsetof(codua_theme, background)},
+    {"sidebar", "侧栏背景", offsetof(codua_theme, sidebar)},
+    {"field", "输入框背景", offsetof(codua_theme, field)},
+    {"outline", "边框", offsetof(codua_theme, widgets.control.outline)},
+    {"title", "标题栏背景", offsetof(codua_theme, title)},
+    {"heading", "主要文字", offsetof(codua_theme, heading)},
+    {"send", "发送按钮", offsetof(codua_theme, send)},
+    {"send_text", "发送按钮文字", offsetof(codua_theme, send_text)},
+    {"selected", "消息气泡与选中背景", offsetof(codua_theme, widgets.tree.selected)},
+    {"chat_text", "聊天与列表文字", offsetof(codua_theme, widgets.tree.text)},
 };
 
 typedef struct {
@@ -365,7 +365,6 @@ bool codua_theme_save_choice(const codua_theme *theme)
     return ok;
 }
 
-#ifdef _WIN32
 typedef struct {
     xui_window *window;
     const codua_theme *defaults;
@@ -374,144 +373,70 @@ typedef struct {
     size_t capacity;
     xui_color selection;
     codua_palette saved, selected, default_colors;
-    xui_win32_form_field fields[ARRAYSIZE(palette_fields)];
-    xui_color swatches[ARRAYSIZE(palette_fields)];
 } palette_dialog;
 
-static bool read_color(HWND edit, uint32_t *rgb)
-{
-    wchar_t value[9];
-    const int length = GetWindowTextW(edit, value, ARRAYSIZE(value));
-    *rgb = UINT32_MAX;
-    if (!length) return true;
-    if (length != 7 || value[0] != L'#') return false;
-    char digits[6];
-    for (size_t i = 0; i < sizeof(digits); ++i) {
-        if (value[i + 1] > 127) return false;
-        digits[i] = (char)value[i + 1];
-    }
-    return xui_parse_hex(digits, sizeof(digits), rgb);
-}
-
-static bool show_palette(palette_dialog *state, const codua_palette *palette)
-{
-    codua_theme theme = with_palette(state->defaults, palette);
-    theme.widgets.tree.text_selection = state->selection;
-    return state->apply(state->window, &theme, state->error, state->capacity);
-}
-
-static bool preview_palette(void *context, HWND dialog, bool saving)
+static const char *preview_palette(void *context, const char *const *values, size_t count)
 {
     palette_dialog *state = context;
     codua_palette palette;
-    for (size_t i = 0; i < ARRAYSIZE(palette_fields); ++i) {
-        const HWND edit = state->fields[i].control;
-        uint32_t rgb;
-        if (!read_color(edit, &rgb)) {
-            MessageBoxW(dialog, L"请输入 #RRGGBB 格式的颜色，或留空使用默认值。", L"配色",
-                MB_OK | MB_ICONWARNING);
-            SetFocus(edit);
-            SendMessageW(edit, EM_SETSEL, 0, -1);
-            return false;
-        }
+    for (size_t i = 0; i < count; ++i) {
+        const char *value = values[i];
+        uint32_t rgb = UINT32_MAX;
+        if (*value && (strlen(value) != 7 || *value != '#' || !xui_parse_hex(value + 1, 6, &rgb)))
+            return "请输入 #RRGGBB 格式的颜色，或留空使用默认值。";
         palette.rgb[i] = rgb == state->default_colors.rgb[i] ? UINT32_MAX : rgb;
     }
-    for (size_t i = 0; i < ARRAYSIZE(palette_fields); ++i) {
-        const uint32_t rgb = palette.rgb[i] == UINT32_MAX ? state->default_colors.rgb[i] : palette.rgb[i];
-        state->swatches[i] = palette_color(rgb);
-        InvalidateRect(state->fields[i].swatch_control, NULL, FALSE);
-    }
-    if (saving && memcmp(palette.rgb, state->saved.rgb, sizeof(palette.rgb)) != 0) {
-        if (!show_palette(state, &palette)) {
-            show_palette(state, &state->saved);
-            EndDialog(dialog, -1);
-            return false;
-        }
-        if (!save_palette(state->defaults->name, &palette)) {
-            if (!show_palette(state, &state->saved)) {
-                EndDialog(dialog, -1);
-                return false;
-            }
-            MessageBoxW(dialog, L"无法将配色保存到 codua.layout.json。", L"配色", MB_OK | MB_ICONERROR);
-            return false;
-        }
-    }
+    codua_theme next = with_palette(state->defaults, &palette);
+    next.widgets.tree.text_selection = state->selection;
+    if (!state->apply(state->window, &next, state->error, state->capacity)) return "无法预览配色。";
     state->selected = palette;
-    return true;
+    return NULL;
 }
 
-static void palette_accessory(void *context, WORD button)
+static const char *submit_palette(void *context, const char *const *values, size_t count)
 {
     palette_dialog *state = context;
-    if (button == IDRETRY) {
-        for (size_t i = 0; i < ARRAYSIZE(palette_fields); ++i) {
-            wchar_t value[8];
-            swprintf(value, ARRAYSIZE(value), L"#%06lX", (unsigned long)state->default_colors.rgb[i]);
-            SetWindowTextW(state->fields[i].control, value);
-        }
-    }
-    preview_palette(state, GetParent(state->fields[0].control), false);
+    const char *error = preview_palette(context, values, count);
+    if (error) return error;
+    if (memcmp(&state->saved, &state->selected, sizeof(state->saved)) &&
+        !save_palette(state->defaults->name, &state->selected)) return "无法将配色保存到 codua.layout.json。";
+    return NULL;
 }
 
 bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_fn apply,
                       char *error, size_t capacity)
 {
     const codua_theme *defaults = codua_theme_find(theme->name);
-    const HWND owner = xui_window_native_handle(window);
     xui_theme current;
-    if (!defaults || !owner || !xui_window_get_theme(window, &current)) return false;
+    if (!defaults || !xui_window_get_theme(window, &current)) return false;
     palette_dialog state = {.window = window, .defaults = defaults, .apply = apply,
         .error = error, .capacity = capacity, .selection = current.tree.text_selection};
-    wchar_t initial[ARRAYSIZE(palette_fields)][8];
-    for (size_t i = 0; i < ARRAYSIZE(palette_fields); ++i) {
+    xui_form_field fields[ARRAYSIZE(palette_fields)];
+    char initial[ARRAYSIZE(fields)][8], reset[ARRAYSIZE(fields)][8];
+    for (size_t i = 0; i < ARRAYSIZE(fields); ++i) {
         xui_color base, effective;
         memcpy(&base, (const char *)defaults + palette_fields[i].offset, sizeof(base));
         memcpy(&effective, (const char *)theme + palette_fields[i].offset, sizeof(effective));
-        const uint32_t rgb = ((uint32_t)base.r << 16) | ((uint32_t)base.g << 8) | base.b;
-        const uint32_t value = ((uint32_t)effective.r << 16) | ((uint32_t)effective.g << 8) | effective.b;
+        const uint32_t rgb = (base.r << 16) | (base.g << 8) | base.b;
+        const uint32_t value = (effective.r << 16) | (effective.g << 8) | effective.b;
         state.default_colors.rgb[i] = rgb;
         state.saved.rgb[i] = value == rgb ? UINT32_MAX : value;
-        state.swatches[i] = effective;
-        swprintf(initial[i], ARRAYSIZE(initial[i]), L"#%06lX", (unsigned long)value);
-        state.fields[i] = (xui_win32_form_field){.label = palette_fields[i].label,
-            .value = initial[i], .style = ES_AUTOHSCROLL, .height = 27, .swatch = &state.swatches[i]};
+        snprintf(initial[i], sizeof(initial[i]), "#%06X", (unsigned)value);
+        snprintf(reset[i], sizeof(reset[i]), "#%06X", (unsigned)rgb);
+        fields[i] = (xui_form_field){.label = palette_fields[i].label, .value = initial[i],
+            .color_swatch = true, .reset_value = reset[i]};
     }
-    const xui_win32_form_style style = {theme->sidebar, theme->heading, theme->heading,
-        theme->widgets.control.outline, theme->widgets.tree.hover, theme->widgets.tree.selected,
-        theme->widgets.tree.indicator, {theme->sidebar, theme->sidebar, theme->widgets.control.outline}};
-    const xui_win32_form form = {.title = L"编辑当前配色（留空使用默认）", .fields = state.fields,
-        .field_count = ARRAYSIZE(palette_fields), .accept = L"保存", .cancel = L"取消",
-        .alternate = L"恢复默认配色", .apply = L"预览（回车）", .context = &state,
-        .preview = preview_palette, .accessory = palette_accessory, .preview_on_enter = true};
-    const INT_PTR result = xui_win32_form_show(owner, &form, &style);
-    if (result == IDOK) {
+    const xui_form form = {.title = "编辑当前配色（留空使用默认）", .fields = fields,
+        .field_count = ARRAYSIZE(fields), .accept = "保存", .cancel = "取消",
+        .reset = "恢复默认配色", .apply = "预览（回车）", .context = &state,
+        .preview = preview_palette, .submit = submit_palette, .preview_on_enter = true};
+    const xui_form_result result = xui_window_show_form(window, &form, error, capacity);
+    if (result == XUI_FORM_ACCEPTED) {
         *theme = with_palette(defaults, &state.selected);
+        theme->widgets.tree.text_selection = state.selection;
         return true;
     }
-    return result == IDCANCEL;
+    codua_theme original = *theme;
+    original.widgets.tree.text_selection = state.selection;
+    return apply(window, &original, error, capacity) && result == XUI_FORM_CANCELLED;
 }
-
-#else
-int codua_palette_dialog(const wchar_t **labels, uint32_t *colors, size_t count);
-bool codua_theme_edit(xui_window *window, codua_theme *theme, codua_apply_theme_fn apply,
-                      char *error, size_t capacity)
-{
-    const codua_theme *defaults = codua_theme_find(theme->name);
-    const wchar_t *labels[ARRAYSIZE(palette_fields)];
-    codua_palette palette;
-    for (size_t i = 0; i < ARRAYSIZE(palette_fields); ++i) {
-        labels[i] = palette_fields[i].label;
-        const xui_color *c = (const xui_color *)((const char *)theme + palette_fields[i].offset);
-        palette.rgb[i] = (c->r << 16) | (c->g << 8) | c->b;
-    }
-    int choice = codua_palette_dialog(labels, palette.rgb, ARRAYSIZE(labels));
-    if (!choice) return true;
-    if (choice == 2) memset(&palette, 0xff, sizeof(palette));
-    codua_theme next = with_palette(defaults, &palette);
-    if (!apply(window, &next, error, capacity)) return false;
-    *theme = next;
-    if (save_palette(theme->name, &palette)) return true;
-    snprintf(error, capacity, "无法保存自定义配色。");
-    return false;
-}
-#endif
