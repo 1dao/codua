@@ -57,6 +57,11 @@ local function run_tests()
     check('Bash keeps quoted spacing',
         tostring(b4.content):find('a b c', 1, true) ~= nil, tostring(b4.content))
 
+    local combined = bash.call({ command = IS_WIN and 'echo first&&echo second|findstr second'
+        or 'echo first && echo second | cat' }, ctx)
+    check('Bash captures chain and pipeline', not combined.is_error
+        and tostring(combined.content):match('first%s+second') ~= nil, tostring(combined.content))
+
     if IS_WIN then
         local function chinese_output(encoding)
             local command = 'powershell -NoProfile -Command "[Console]::OutputEncoding='

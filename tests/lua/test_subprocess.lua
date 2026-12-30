@@ -94,6 +94,13 @@ local function run_tests()
         not r7b.timed_out and stdin_ms < 3000,
         string.format('timed_out=%s in %dms', tostring(r7b.timed_out), stdin_ms))
 
+    local chain = subprocess.run({ cmd = IS_WIN and 'echo first&echo second'
+        or 'echo first; echo second' })
+    check('capture both commands', trim(chain.stdout):gsub('\r', '') == 'first\nsecond', chain.stdout)
+    local pipe = subprocess.run({ cmd = IS_WIN and 'echo alpha|findstr alpha'
+        or 'echo alpha | cat', timeout_ms = 5000 })
+    check('pipeline keeps stdin', pipe.exit_code == 0 and trim(pipe.stdout) == 'alpha', pipe.stdout)
+
     local function report()
         out(string.format('\n[subprocess] %s (%d failures)\n',
             fails == 0 and 'ALL PASS' or 'FAILED', fails))

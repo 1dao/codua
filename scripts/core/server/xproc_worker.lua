@@ -253,6 +253,15 @@ local function build_command(spec)
         for _, a in ipairs(spec.argv) do parts[#parts + 1] = quote(a) end
     end
 
+    -- Redirect the entire script. Otherwise only the last command is
+    -- captured and the stdin redirect replaces the last stage's pipe.
+    local script = table.concat(parts, ' ')
+    if not IS_WIN then
+        parts = { '/bin/sh -c ' .. quote_posix(script) }
+    elseif spec.cmd then
+        parts = { '(' .. script .. ')' }
+    end
+
     if spec.stdin_file then parts[#parts + 1] = '< ' .. quote(spec.stdin_file) end
     if spec._stdout    then parts[#parts + 1] = '> ' .. quote(spec._stdout)    end
     -- 2>&1 must come AFTER the stdout redirect: it duplicates whatever fd 1 is
@@ -352,8 +361,8 @@ local function wrap_timeout(inner, timeout_ms)
         end
         return inner, nil
     end
-    return string.format('%s -k %d %d sh -c %s',
-        bin, KILL_GRACE_S, secs, quote_posix(inner)), secs
+    return string.format('%s -k %d %d %s',
+        bin, KILL_GRACE_S, secs, inner), secs
 end
 
 -- ---------------------------------------------------------------------------
