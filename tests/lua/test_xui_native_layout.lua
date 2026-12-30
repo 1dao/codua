@@ -223,7 +223,10 @@ return {
                 parallel_jobs[content] = {thread = coroutine.running(), opts = opts}
             elseif calls == 0 then
                 assert(content == prompt)
+                assert(opts.ctx.confirm({name = 'Read', input = {path = 'sample.lua'}}))
+                assert(not opts.ctx.confirm({name = 'Write', input = {path = 'sample.lua'}}))
             elseif calls == 1 then
+                assert(opts.ctx.confirm({name = 'Write', input = {path = 'sample.lua'}}))
                 assert(#content == 1 and content[1].type == 'image')
                 assert(content[1].source.media_type == 'image/png' and content[1].source.data == image_data)
             else
@@ -419,11 +422,29 @@ return {
             send = {type = 'click', action = 'chat.remove_image_1'}
             phase = 'dropped_image_removed'
         elseif phase == 'dropped_image_removed' then
+            assert(window:find('composer_mode'):get_value() == 2)
+            assert(window:find('composer_mode'):set_value(1))
             assert(not window:find('image_remove_1'):focus())
             assert(window:set_edit_text('editor', prompt))
             send = {type = 'click', id = 'send', action = 'chat.send'}
+            phase = 'ask_read'
+        elseif phase == 'ask_read' and window:find('permission_title'):get_text():find('Read') then
+            local px, py, pw, ph = window:find('permission'):bounds()
+            local cx, cy, cw = window:find('composer'):bounds()
+            assert(px == cx and pw == cw and py + ph < cy)
+            local _, ty, _, th = window:find('composer_toolbar'):bounds()
+            for _, id in ipairs({'attach', 'composer_mode', 'composer_hint', 'models', 'send'}) do
+                local _, y, _, h = window:find(id):bounds()
+                assert(y + h / 2 == ty + th / 2, id)
+            end
+            assert(window:find('permission_input'):get_text():find('sample.lua', 1, true))
+            send = {type = 'click', action = 'permission.allow'}
+            phase = 'ask_write'
+        elseif phase == 'ask_write' and window:find('permission_title'):get_text():find('Write') then
+            send = {type = 'click', action = 'permission.deny'}
             phase = 'stream'
         elseif phase == 'stream' and status == '正在生成…' then
+            assert(window:find('composer_mode'):set_value(2))
             assert(button:get_text() == '停止' and window:get_edit_text('editor') == '')
             assert(not models:is_enabled())
             send = {type = 'click', id = 'send', action = 'chat.send'}

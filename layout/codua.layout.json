@@ -68,21 +68,18 @@
                   "children": [
                     {"type": "edit", "id": "editor", "theme": "field", "left": 12, "right": 12, "top": 15, "height": 74,
                       "mode": "multiline", "borderless": true, "scrollbar": "auto", "placeholder": "问点什么，或描述一个任务…   @ 引用文件"},
-                    {"type": "panel", "id": "composer_toolbar", "left": 10, "right": 12, "top": 94, "height": 30, "flow": "row", "gap": 8,
+                    {"type": "panel", "id": "composer_toolbar", "left": 10, "right": 12, "top": 99, "height": 30, "flow": "row", "gap": 8,
                       "children": [
                         {"type": "button", "id": "attach", "theme": "attach", "width": 30, "radius": 6, "text": "+", "on_click": "chat.attach"},
                         {"type": "panel", "id": "composer_status", "grow": 1,
                           "children": [
-                            {"type": "panel", "id": "composer_mode_badge", "theme": "badge", "left": 0, "top": 0, "width": 132, "height": 30, "radius": 12,
-                              "children": [
-                                {"type": "label", "id": "composer_mode", "theme": "heading", "left": 0, "right": 0, "top": 0, "bottom": 0, "text": "写入 · 自动执行", "size": 14, "align": "center"}
-                              ]
-                            },
+                            {"type": "select", "id": "composer_mode", "left": 0, "top": 4, "width": 132, "height": 22,
+                              "items": ["Ask · 逐次确认", "Build · 完整授权"], "selected": 2},
                             {"type": "label", "id": "composer_hint", "theme": "composer_hint", "left": 140, "right": 0, "top": 0, "bottom": 0,
                               "text": "Enter 换行 · Ctrl+Enter 发送"}
                           ]
                         },
-                        {"type": "select", "id": "models", "width": 122, "height": 28, "items": ["未配置模型"], "selected": 1},
+                        {"type": "select", "id": "models", "width": 122, "height": 22, "items": ["未配置模型"], "selected": 1},
                         {"type": "button", "id": "send", "theme": "send", "width": 32, "radius": 9, "text": "↑", "on_click": "chat.send"}
                       ]
                     }
@@ -112,6 +109,13 @@
                     ]}
                   ]
                 },
+                {"type": "panel", "id": "permission", "visible": false, "theme": "sidebar", "left": 0, "right": 0, "bottom": 172, "height": 160, "radius": 12,
+                  "children": [
+                    {"type": "label", "id": "permission_title", "theme": "heading", "left": 14, "right": 12, "top": 6, "height": 26},
+                    {"type": "edit", "id": "permission_input", "theme": "field", "mode": "read_only", "left": 12, "right": 12, "top": 36, "bottom": 46},
+                    {"type": "button", "id": "permission_deny", "right": 116, "bottom": 9, "width": 74, "height": 28, "radius": 8, "text": "拒绝", "on_click": "permission.deny"},
+                    {"type": "button", "id": "permission_allow", "theme": "send", "right": 12, "bottom": 9, "width": 96, "height": 28, "radius": 8, "text": "允许一次", "on_click": "permission.allow"}
+                  ]},
                 {"type": "panel", "id": "suggestions", "theme": "composer", "visible": false, "left": 0, "right": 0, "bottom": 160, "height": 262, "radius": 17,
                   "children": [
                     {"type": "tree", "id": "suggest_list", "left": 8, "right": 8, "top": 7, "bottom": 7, "radius": 12, "on_select": "suggest_pick"}

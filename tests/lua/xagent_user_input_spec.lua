@@ -26,6 +26,27 @@ local function answers()
         features = { selected = { '搜索', '历史' } }, details = { text = '中文界面\n保留换行' } }
 end
 
+spec.describe('tool permissions', function()
+    spec.it('asks again for repeated reads and only executes approved calls', function()
+        local calls, prompts = 0, 0
+        local fake = {
+            is_read_only = function() return true end,
+            call = function() calls = calls + 1; return {content = 'ok'} end,
+        }
+        local results = runner.run({
+            {type = 'tool_use', id = 'a', name = 'Read'},
+            {type = 'tool_use', id = 'b', name = 'Read'},
+        }, {
+            tool_registry = {find = function() return fake end},
+            confirm = function() prompts = prompts + 1; return prompts == 2 end,
+        })
+        spec.equal(prompts, 2)
+        spec.equal(calls, 1)
+        spec.truthy(results[1].is_error)
+        spec.equal(results[2].content, 'ok')
+    end)
+end)
+
 spec.describe('AskUserQuestion contract', function()
     spec.it('returns selected labels and Unicode text as structured tool results', function()
         local res = tool.call(request(), { request_user_input = function(req)

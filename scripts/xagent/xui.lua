@@ -2,6 +2,7 @@
 package.path = 'scripts/?.lua;' .. package.path
 
 local router = dofile('scripts/core/share/xrouter.lua')
+local async = dofile('scripts/core/share/xasync.lua')
 local fs = dofile('scripts/core/share/xfs.lua')
 local module_path = fs.is_windows and 'tools/?.dll' or 'tools/?.so;xui/bin/lua/?.so'
 package.cpath = module_path .. ';' .. package.cpath
@@ -286,6 +287,18 @@ local function run_turn(turn)
     turn.started = true
     local co = coroutine.create(function()
         local current = turn.entry.session
+        if window.ui.native_layout then
+            current.confirm = function(req)
+                if current.cancelled then return false end
+                if window.ui.permission_mode:get_value() == 2 then return true end
+                local allowed = async.await(function(resolve)
+                    turn.status, turn.dirty = '等待工具授权…', true
+                    turn.permission = {name = req.name, input = req.input, resolve = resolve}
+                end)
+                turn.permission = nil
+                return allowed == true and not current.cancelled
+            end
+        end
         local ok, result = pcall(function()
             local workspace = turn.workspace
             current.tools = workspace.registry.to_api_params()
@@ -502,6 +515,9 @@ local function update()
             turn.compact_started = nil
             turn.status, turn.dirty = '正在停止，等待当前模型请求结束…', true
             require('xagent.llm.common').cancel_stopped()
+            if turn.permission then
+                turn.permission.resolve(false)
+            end
         end
     end
     local token, action, profile, prompt = window.ui:poll_request()
@@ -516,6 +532,9 @@ local function update()
         end
     end
     local visible = window.current and window.turns[window.current.token]
+    if window.ui.native_layout then
+        window.ui:show_permission(visible and visible.permission)
+    end
     if visible then
         local now = xtimer.now_ms()
         if visible.compact_started then

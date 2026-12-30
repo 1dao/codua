@@ -586,6 +586,9 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
         view.content = assert(window:find('conversation_content'))
         view.history_edit = assert(window:find('rename'))
         view.composer_panel = assert(window:find('composer'))
+        view.permission_mode = assert(window:find('composer_mode'))
+        view.permission_panel = assert(window:find('permission'))
+        view.permission_input = assert(window:find('permission_input'))
         view.header = assert(window:find('conversation_header'))
         view.empty = true
         view.starters = {}
@@ -622,6 +625,17 @@ function M.open(xui, items, profiles, session_token, self_test, native_theme, se
     return view
 end
 
+function View:show_permission(pending)
+    if self.permission == pending then return end
+    self.permission = pending
+    if pending then
+        assert(self.window:set_text('permission_title', 'Ask · 是否允许调用 ' .. pending.name .. '？'))
+        assert(self.permission_input:set_text(assert(xutils.json_pack(pending.input))))
+        self.permission_input:set_edit_selection(0)
+    end
+    assert(self.permission_panel:set_visible(pending ~= nil))
+end
+
 function View:step()
     assert(self.window:step())
     if self.window:should_close() then return true end
@@ -636,6 +650,14 @@ function View:step()
         end
     end
     if self.self_test then
+        if self.native_layout then
+            assert(self.permission_mode:get_value() == 2)
+            assert(self.permission_mode:set_value(1) and self.permission_mode:get_value() == 1)
+            self:show_permission({name = 'Read', input = {path = 'sample.lua'}})
+            assert(self.permission_input:get_text():find('sample.lua', 1, true))
+            self:show_permission(nil)
+            assert(self.permission_mode:set_value(2))
+        end
         assert(self.composer:set_text('/'))
         completion.handle(self, {type = 'change', id = self.ids.composer})
         assert(self.suggest_list:focus() and self.suggest_list:has_focus())
@@ -685,7 +707,12 @@ function View:step()
             if event.action == 'chat.rename_save' then event.action = 'history_confirm' end
             if event.action == 'chat.rename_cancel' then event.action = 'history_cancel' end
         end
-        if self.native_menu and self.native_menu.model_editor:handle(event) then
+        if event.type == 'click' and self.permission and
+            (event.action == 'permission.allow' or event.action == 'permission.deny') then
+            local pending = self.permission
+            self:show_permission(nil)
+            pending.resolve(event.action == 'permission.allow')
+        elseif self.native_menu and self.native_menu.model_editor:handle(event) then
         elseif completion.handle(self, event) then
         elseif self.native_layout and event.type == 'file_drag_leave' then
             self:set_file_drag(false)

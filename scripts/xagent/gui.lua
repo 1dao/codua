@@ -137,9 +137,9 @@ local S = {
     add_model = nil,           -- the add-model form state while it's open
     mcp_form = nil,            -- the MCP server form state while it's open
     mcp_cwd = nil,             -- directory whose .mcp.json the MCP servers came from
-    -- tool permission mode: 'write' = auto-run (default), 'ask' = confirm each
-    -- state-changing tool before it runs. The parked await lives per-tab.
-    mode = 'write',
+    -- tool permission mode: 'build' = auto-run (default), 'ask' = confirm each
+    -- tool before it runs. The parked await lives per-tab.
+    mode = 'build',
     emoji_tex = nil,
     on_copy = nil,             -- copy handler shared by every tab's view
     view_bg = nil,             -- transcript bg from the active theme (new views use it)
@@ -377,7 +377,7 @@ local function compact(v)
     return s
 end
 
--- Per-session permission gate handed to the agent (ctx.confirm). In 'write' mode
+-- Per-session permission gate handed to the agent (ctx.confirm). In 'build' mode
 -- it auto-allows; in
 -- 'ask' mode it parks the agent coroutine on an await until the user clicks
 -- 允许/拒绝. The await lives on the OWNING tab, so a background tab can park its
@@ -3009,11 +3009,11 @@ local function draw_composer_toolbar(tab, x, iy, w)
 
     local compact = w < 620
     local mode_w = compact and 62 or 132
-    local mode_lbl = (S.mode == 'ask') and (compact and '询问' or '询问 · 写前确认')
-        or (compact and '写入' or '写入 · 自动执行')
+    local mode_lbl = (S.mode == 'ask') and (compact and 'Ask' or 'Ask · 逐次确认')
+        or (compact and 'Build' or 'Build · 完整授权')
     if surface.button(raygui, x + 36, ty, mode_w, bh, mode_lbl, mix(bg, ac, 0.10), ac, 12) then
-        S.mode = (S.mode == 'ask') and 'write' or 'ask'
-        tab.status = (S.mode == 'ask') and '询问模式：写操作前确认' or '写入模式：自动执行'
+        S.mode = (S.mode == 'ask') and 'build' or 'ask'
+        tab.status = (S.mode == 'ask') and 'Ask · 逐次确认' or 'Build · 完整授权'
     end
 
     local send_w = 32
@@ -3310,7 +3310,7 @@ local function __update()
     -- the "+" new-tab model picker (anchored under the tab bar)
     draw_tab_picker(W, H)
 
-    -- "ask" mode: a state-changing tool is parked awaiting the user's decision
+    -- "ask" mode: a tool is parked awaiting the user's decision
     -- (for the ACTIVE tab; a background tab shows '!' on its tab button instead).
     -- A strip above the input shows the tool + args with 允许 / 拒绝.
     if tab.pending_confirm then
