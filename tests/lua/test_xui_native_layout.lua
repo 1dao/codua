@@ -229,13 +229,18 @@ return {
                 assert(opts.ctx.confirm({name = 'Write', input = {path = 'sample.lua'}}))
                 local tool = assert(opts.ctx.tool_registry.find('AskUserQuestion'))
                 local result = tool.call({questions = {
-                    {id = 'one', question = '单选', options = {{label = 'A'}, {label = 'B'}}},
+                    {id = 'one', question = '请选择一种编程语言', options = {
+                        {label = 'C++', description = '系统开发'},
+                        {label = 'Go', description = '后端服务'},
+                        {label = 'Rust', description = '内存安全'},
+                        {label = 'Lua', description = '嵌入式脚本'},
+                    }},
                     {id = 'many', question = '多选', multi_select = true, options = {{label = 'X'}, {label = 'Y'}}},
                     {id = 'note', question = '说明'},
                     {id = 'last', question = '其他'},
                 }}, opts.ctx)
                 local answers = assert(utils.json_unpack(result.content)).answers
-                assert(answers.one.selected[1] == 'B' and #answers.many.selected == 2)
+                assert(answers.one.selected[1] == 'Lua' and #answers.many.selected == 2)
                 assert(answers.many.text == '补充' and answers.note.text == '123' and answers.last.skipped)
                 assert(#content == 1 and content[1].type == 'image')
                 assert(content[1].source.media_type == 'image/png' and content[1].source.data == image_data)
@@ -499,7 +504,13 @@ return {
             send = {type = 'shortcut', action = 'send_prompt'}
             phase = 'question'
         elseif phase == 'question' and window:find('card_title'):get_text():find('1/4') then
-            send = {type = 'select', action = 'card.choose', node_id = '2'}
+            local options = window:find('card_options')
+            assert(not options:focus())
+            local _, _, _, height = window:find('interaction'):bounds()
+            assert(height <= 270)
+            local _, overflow = options:scroll_position()
+            assert(overflow == 0)
+            send = {type = 'select', action = 'card.choose', node_id = '4'}
             phase = 'multi'
         elseif phase == 'multi' then
             assert(window:find('card_title'):get_text():find('2/4'))

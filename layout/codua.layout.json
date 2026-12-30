@@ -114,7 +114,7 @@
                     {"type": "label", "id": "card_title", "theme": "secondary", "left": 18, "right": 140, "top": 9, "height": 26, "size": 13},
                     {"type": "button", "id": "card_back", "theme": "conversation_icon", "right": 48, "top": 8, "width": 84, "height": 26, "radius": 8, "on_click": "card.back"},
                     {"type": "button", "id": "card_close", "theme": "conversation_icon", "right": 12, "top": 8, "width": 28, "height": 26, "radius": 10, "text": "×", "on_click": "card.close"},
-                    {"type": "tree", "id": "card_options", "left": 10, "right": 10, "top": 39, "bottom": 55, "row_height": 34, "radius": 10, "on_select": "card.choose"},
+                    {"type": "tree", "id": "card_options", "left": 10, "right": 10, "top": 39, "bottom": 55, "row_height": 34, "radius": 10, "text_selectable": false, "on_select": "card.choose"},
                     {"type": "edit", "id": "card_reply", "theme": "field", "left": 16, "right": 164, "bottom": 13, "height": 30, "borderless": true, "placeholder": "或自行撰写回复…"},
                     {"type": "button", "id": "card_skip", "right": 92, "bottom": 12, "width": 60, "height": 30, "radius": 14, "text": "跳过", "on_click": "card.skip"},
                     {"type": "button", "id": "card_send", "theme": "send", "right": 12, "bottom": 12, "width": 72, "height": 30, "radius": 14, "text": "发送", "on_click": "card.send"}

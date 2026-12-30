@@ -11,6 +11,8 @@ function Card.new(view)
     for _, id in ipairs({'title', 'back', 'options', 'reply', 'skip', 'send'}) do
         self[id] = assert(window:find('card_' .. id))
     end
+    -- Keep keyboard focus in the answer field, without a second frame around the list.
+    assert(self.options:set_focus_enabled(false))
     assert(window:set_shortcut('enter', {}, 'card.enter', 'card_reply'))
     assert(window:set_shortcut('escape', {}, 'card.close', 'card_reply'))
     -- Leave unmodified digits available for paths, versions and other typed answers.
@@ -26,7 +28,8 @@ function Card:layout()
     local _, top = view.composer_panel:bounds()
     local lift = #view.images > 0 and 68 or 0
     local bottom = top - y - lift - 8
-    local height = math.min(self.height, math.max(128, bottom - 20))
+    if self.width ~= width then self.extra = 0 end
+    local height = math.min(self.height + self.extra, math.max(128, bottom - 20))
     if self.width == width and self.bottom == bottom and self.actual == height then return end
     self.width, self.bottom, self.actual = width, bottom, height
     assert(self.panel:set_bounds(0, bottom - height, math.max(1, width), height))
@@ -69,7 +72,6 @@ function Card:render(preserve)
         assert(self.back:set_text(p.expanded and '收起参数' or '查看参数'))
         rows[1] = {id = 'prompt', label = summary(p.tool)}
         if p.expanded then rows[2] = {id = 'params', label = assert(json.json_pack(p.tool.input))} end
-        self.height = p.expanded and 282 or 170
         assert(self.skip:set_text('拒绝'))
         assert(self.send:set_text('允许一次'))
     else
@@ -78,22 +80,26 @@ function Card:render(preserve)
         p.answers[q.id], self.answer = a, a
         local count = #q.options
         local kind = count == 0 and '自由回答' or q.multi_select and '多选' or '单选'
-        assert(self.title:set_text(('问题  %d/%d  ·  %s'):format(p.index, #p.questions, kind)))
+        local page = #p.questions > 1 and ('  %d/%d'):format(p.index, #p.questions) or ''
+        assert(self.title:set_text('问题' .. page .. '  ·  ' .. kind))
         assert(self.back:set_visible(p.index > 1))
         assert(self.back:set_text('上一题'))
         rows[1] = {id = 'prompt', label = q.question}
-        local height = 148
+        local muted = self.view.native_menu.theme == 'dark' and '#BBAEB6' or '#68757D'
         for i, option in ipairs(q.options) do
-            local mark = selected_index(a, option.label) and '✓ ' or ''
+            local mark = selected_index(a, option.label) and '✓' or tostring(i)
             local detail = option.description or ''
-            rows[i + 1] = {id = tostring(i), label = mark .. i .. '   ' .. option.label ..
-                (detail ~= '' and '    ' .. detail or '')}
-            height = height + (detail == '' and 34 or 50)
+            local name = mark .. '     ' .. option.label
+            local label = name .. (detail ~= '' and '    ' .. detail or '')
+            rows[i + 1] = {id = tostring(i), label = label,
+                colors = detail ~= '' and {{#name, #label, muted}} or nil}
         end
-        self.height = height
         assert(self.skip:set_text('跳过'))
         assert(self.send:set_text(p.index == #p.questions and '发送' or '下一题'))
     end
+    rows[1].bold = {{0, #rows[1].label}}
+    -- Reserve one line per row first. Measure wrapping after the tree becomes visible.
+    self.height, self.extra = 98 + 34 * #rows, 0
     self:layout()
     assert(self.options:set_rich_nodes(rows, preserve and 'preserve' or 'top'))
     if not preserve then assert(self.reply:set_text(p.tool and (p.note or '') or self.answer.text)) end
@@ -102,7 +108,14 @@ end
 
 function Card:show(p, finished)
     if self.pending == p then
-        if p then self:layout() end
+        if p then
+            self:layout()
+            local _, overflow = self.options:scroll_position()
+            if overflow and overflow > 0 and self.actual < self.bottom - 20 then
+                self.extra = self.extra + math.ceil(overflow)
+                self:layout()
+            end
+        end
         return
     end
     if self.pending then
