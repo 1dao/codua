@@ -354,12 +354,26 @@ end
 
 local function failure_notice(event)
     -- Never archive raw provider responses, which may contain credentials.
-    local detail = tostring(event.error):lower()
-    local code = detail:match('http%s*(%d%d%d)')
+    local detail = tostring(event.error)
+    local lower = detail:lower()
+    local code = lower:match('http%s*(%d%d%d)')
     local reason = code and ('（HTTP ' .. code .. '）') or ''
-    if detail:find('timeout') or detail:find('timed out') then reason = '（超时）' end
+    if lower:find('timeout') or lower:find('timed out') then reason = '（超时）' end
     local retry = (event.retries or 0) > 0 and ('已重试 %d 次。'):format(event.retries) or ''
-    return '模型请求失败' .. reason .. '。' .. retry .. '本次回答未完成，请稍后重试。'
+    local notice = '模型请求失败' .. reason .. '。' .. retry .. '本次回答未完成，请稍后重试。'
+    -- 429 通常是速率限制或额度用尽，服务商会在正文里给出重置时刻；把有效信息透出来，
+    -- 避免“额度已用尽却只说稍后重试”的误导。不匹配任何关键词时保持原有格式不变。
+    if code == '429' then
+        local tail = detail:match('^HTTP%s*429%s*:%s*(.+)$') or ''
+        tail = tail:match('^%s*(.-)%s*$')
+        if tail:find('quota') or tail:find('exhausted') or tail:find('reset')
+            or tail:find('rate limit') or tail:find('配额') or tail:find('额度') or tail:find('重置') then
+            if #tail > 0 then
+                notice = notice .. ' ' .. tail:sub(1, 200)
+            end
+        end
+    end
+    return notice
 end
 
 -- Run one assistant turn over the accumulated history. loop.run appends the
