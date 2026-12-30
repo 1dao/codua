@@ -30,6 +30,7 @@ function M.run(content_blocks, ctx, on_event, should_stop, web_state, vision_dis
             end
             emit({ type = 'tool_use', id = block.id, name = block.name, input = input })
 
+            local permission = {name = block.name, input = input}
             local res
             local blocked = denied and 'Tool unavailable for the current role. Switch to /role coding for workspace tools.'
                 or (guard and guard.check(block.name))
@@ -51,9 +52,11 @@ function M.run(content_blocks, ctx, on_event, should_stop, web_state, vision_dis
             elseif not tool then
                 res = { content = 'Error: unknown tool "' .. tostring(block.name) .. '"', is_error = true }
             elseif ctx and ctx.confirm and block.name ~= 'AskUserQuestion'
-                   and ctx.confirm({ name = block.name, input = input }) == false then
+                   and ctx.confirm(permission) == false then
                 -- AskUserQuestion already prompts the user directly.
-                res = { content = 'Error: 用户拒绝执行该工具调用（询问模式）', is_error = true }
+                local note = permission.feedback
+                res = {content = 'Error: 用户拒绝执行该工具调用（询问模式）' ..
+                    (note and note:find('%S') and '\n用户说明：' .. note or ''), is_error = true}
             else
                 local ok, r
                 if should_stop and should_stop() then

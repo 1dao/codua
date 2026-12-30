@@ -227,6 +227,16 @@ return {
                 assert(not opts.ctx.confirm({name = 'Write', input = {path = 'sample.lua'}}))
             elseif calls == 1 then
                 assert(opts.ctx.confirm({name = 'Write', input = {path = 'sample.lua'}}))
+                local tool = assert(opts.ctx.tool_registry.find('AskUserQuestion'))
+                local result = tool.call({questions = {
+                    {id = 'one', question = '单选', options = {{label = 'A'}, {label = 'B'}}},
+                    {id = 'many', question = '多选', multi_select = true, options = {{label = 'X'}, {label = 'Y'}}},
+                    {id = 'note', question = '说明'},
+                    {id = 'last', question = '其他'},
+                }}, opts.ctx)
+                local answers = assert(utils.json_unpack(result.content)).answers
+                assert(answers.one.selected[1] == 'B' and #answers.many.selected == 2)
+                assert(answers.many.text == '补充' and answers.note.text == '123' and answers.last.skipped)
                 assert(#content == 1 and content[1].type == 'image')
                 assert(content[1].source.media_type == 'image/png' and content[1].source.data == image_data)
             else
@@ -237,6 +247,11 @@ return {
             opts.on_event({type = 'text', text = partial})
             turn = coroutine.running()
             coroutine.yield()
+            if content == parallel_a then
+                local reply = opts.ctx.request_user_input({questions = {{id = 'draft', question = '保留草稿？', options = {}}}})
+                assert(reply.cancelled)
+                coroutine.yield()
+            end
             local response = {role = 'assistant', content = final}
             opts.messages[#opts.messages + 1] = response
             opts.on_event({type = 'assistant', message = response})
@@ -428,8 +443,8 @@ return {
             assert(window:set_edit_text('editor', prompt))
             send = {type = 'click', id = 'send', action = 'chat.send'}
             phase = 'ask_read'
-        elseif phase == 'ask_read' and window:find('permission_title'):get_text():find('Read') then
-            local px, py, pw, ph = window:find('permission'):bounds()
+        elseif phase == 'ask_read' and window:find('card_title'):get_text():find('Read') then
+            local px, py, pw, ph = window:find('interaction'):bounds()
             local cx, cy, cw = window:find('composer'):bounds()
             assert(px == cx and pw == cw and py + ph < cy)
             local _, ty, _, th = window:find('composer_toolbar'):bounds()
@@ -437,11 +452,14 @@ return {
                 local _, y, _, h = window:find(id):bounds()
                 assert(y + h / 2 == ty + th / 2, id)
             end
-            assert(window:find('permission_input'):get_text():find('sample.lua', 1, true))
-            send = {type = 'click', action = 'permission.allow'}
+            send = {type = 'click', action = 'card.back'}
+            phase = 'expanded'
+        elseif phase == 'expanded' then
+            assert(window:find('card_back'):get_text() == '收起参数')
+            send = {type = 'click', action = 'card.send'}
             phase = 'ask_write'
-        elseif phase == 'ask_write' and window:find('permission_title'):get_text():find('Write') then
-            send = {type = 'click', action = 'permission.deny'}
+        elseif phase == 'ask_write' and window:find('card_title'):get_text():find('Write') then
+            send = {type = 'click', action = 'card.skip'}
             phase = 'stream'
         elseif phase == 'stream' and status == '正在生成…' then
             assert(window:find('composer_mode'):set_value(2))
@@ -479,6 +497,34 @@ return {
         elseif phase == 'image_removed' then
             assert(window:get_edit_text('editor') == '')
             send = {type = 'shortcut', action = 'send_prompt'}
+            phase = 'question'
+        elseif phase == 'question' and window:find('card_title'):get_text():find('1/4') then
+            send = {type = 'select', action = 'card.choose', node_id = '2'}
+            phase = 'multi'
+        elseif phase == 'multi' then
+            assert(window:find('card_title'):get_text():find('2/4'))
+            send = {type = 'shortcut', action = 'card.pick1'}
+            phase = 'multi_second'
+        elseif phase == 'multi_second' then
+            send = {type = 'select', action = 'card.choose', node_id = '2'}
+            phase = 'multi_send'
+        elseif phase == 'multi_send' then
+            assert(window:set_edit_text('card_reply', '补充'))
+            send = {type = 'click', action = 'card.send'}
+            phase = 'previous'
+        elseif phase == 'previous' then
+            send = {type = 'click', action = 'card.back'}
+            phase = 'check_draft'
+        elseif phase == 'check_draft' then
+            assert(window:get_edit_text('card_reply') == '补充')
+            send = {type = 'click', action = 'card.send'}
+            phase = 'free_text'
+        elseif phase == 'free_text' then
+            assert(window:set_edit_text('card_reply', '123'))
+            send = {type = 'shortcut', action = 'card.enter'}
+            phase = 'skip'
+        elseif phase == 'skip' then
+            send = {type = 'click', action = 'card.skip'}
             phase = 'complete'
         elseif phase == 'complete' and status == '正在生成…' then
             assert(coroutine.resume(turn))
@@ -910,6 +956,10 @@ return {
                 assert(utils.hex_encode('s' .. item.id):lower() ~= parallel_token)
             end
             assert(parallel_jobs[parallel_a].opts.ctx.mcp_registry == parallel_workspace)
+            assert(coroutine.resume(parallel_jobs[parallel_a].thread))
+            phase = 'parallel_card'
+        elseif phase == 'parallel_card' and status == '等待你的回答…' then
+            assert(window:set_edit_text('card_reply', '会话 A 的回答'))
             send = {type = 'click', action = 'chat.chat_tab'}
             phase = 'parallel_new'
         elseif phase == 'parallel_new' then
@@ -919,7 +969,11 @@ return {
             send = {type = 'select', action = 'chat.history.open', node_id = parallel_token}
             phase = 'parallel_reopened'
         elseif phase == 'parallel_reopened' then
-            assert(status == '正在生成…' and window:find('send'):get_text() == '停止')
+            assert(status == '等待你的回答…' and window:find('send'):get_text() == '停止')
+            assert(window:get_edit_text('card_reply') == '会话 A 的回答')
+            send = {type = 'shortcut', action = 'card.close'}
+            phase = 'parallel_cancel_card'
+        elseif phase == 'parallel_cancel_card' then
             send = {type = 'click', action = 'chat.workspace.pick'}
             phase = 'parallel_other_workspace'
         elseif phase == 'parallel_other_workspace' then

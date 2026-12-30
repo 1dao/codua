@@ -38,11 +38,16 @@ spec.describe('tool permissions', function()
             {type = 'tool_use', id = 'b', name = 'Read'},
         }, {
             tool_registry = {find = function() return fake end},
-            confirm = function() prompts = prompts + 1; return prompts == 2 end,
+            confirm = function(req)
+                prompts = prompts + 1
+                if prompts == 1 then req.feedback = '换个路径' end
+                return prompts == 2
+            end,
         })
         spec.equal(prompts, 2)
         spec.equal(calls, 1)
         spec.truthy(results[1].is_error)
+        spec.contains(results[1].content, '换个路径')
         spec.equal(results[2].content, 'ok')
     end)
 end)

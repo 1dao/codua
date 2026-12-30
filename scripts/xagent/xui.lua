@@ -288,15 +288,25 @@ local function run_turn(turn)
     local co = coroutine.create(function()
         local current = turn.entry.session
         if window.ui.native_layout then
+            local function interact(card)
+                if current.cancelled then return {cancelled = true} end
+                local reply = async.await(function(resolve)
+                    card.resolve = resolve
+                    turn.interaction = card
+                    turn.status, turn.dirty = card.tool and '等待工具授权…' or '等待你的回答…', true
+                end)
+                turn.interaction = nil
+                turn.status, turn.dirty = '正在思考…', true
+                return reply
+            end
+            current.request_user_input = function(request)
+                return interact({questions = request.questions, index = 1, answers = {}})
+            end
             current.confirm = function(req)
                 if current.cancelled then return false end
                 if window.ui.permission_mode:get_value() == 2 then return true end
-                local allowed = async.await(function(resolve)
-                    turn.status, turn.dirty = '等待工具授权…', true
-                    turn.permission = {name = req.name, input = req.input, resolve = resolve}
-                end)
-                turn.permission = nil
-                return allowed == true and not current.cancelled
+                local reply = interact({tool = req})
+                return reply.allowed == true and not current.cancelled
             end
         end
         local ok, result = pcall(function()
@@ -515,8 +525,8 @@ local function update()
             turn.compact_started = nil
             turn.status, turn.dirty = '正在停止，等待当前模型请求结束…', true
             require('xagent.llm.common').cancel_stopped()
-            if turn.permission then
-                turn.permission.resolve(false)
+            if turn.interaction then
+                turn.interaction.resolve({cancelled = true})
             end
         end
     end
@@ -533,7 +543,7 @@ local function update()
     end
     local visible = window.current and window.turns[window.current.token]
     if window.ui.native_layout then
-        window.ui:show_permission(visible and visible.permission)
+        window.ui.card:show(visible and visible.interaction)
     end
     if visible then
         local now = xtimer.now_ms()
@@ -576,7 +586,7 @@ local function init()
         cache_hits = {}}
     window.busy = function() return next(window.turns) ~= nil end
     window.cwd = function() return window.current and window.current.session.cwd or window.default_cwd end
-    window.tools = require('xagent.ui.xui_tools').new()
+    window.tools = require('xagent.ui.xui_tools').new(use_layout)
     local test_mode = xutils.get_config('XUI_SELF_TEST')
     window.test = test_mode == '1' or test_mode == 'chat'
     if not window.test then window.default_cwd = workspace_directory.load_last() end

@@ -109,13 +109,17 @@
                     ]}
                   ]
                 },
-                {"type": "panel", "id": "permission", "visible": false, "theme": "sidebar", "left": 0, "right": 0, "bottom": 172, "height": 160, "radius": 12,
+                {"type": "panel", "id": "interaction", "theme": "composer", "visible": false, "width": 1, "height": 1, "radius": 17,
                   "children": [
-                    {"type": "label", "id": "permission_title", "theme": "heading", "left": 14, "right": 12, "top": 6, "height": 26},
-                    {"type": "edit", "id": "permission_input", "theme": "field", "mode": "read_only", "left": 12, "right": 12, "top": 36, "bottom": 46},
-                    {"type": "button", "id": "permission_deny", "right": 116, "bottom": 9, "width": 74, "height": 28, "radius": 8, "text": "拒绝", "on_click": "permission.deny"},
-                    {"type": "button", "id": "permission_allow", "theme": "send", "right": 12, "bottom": 9, "width": 96, "height": 28, "radius": 8, "text": "允许一次", "on_click": "permission.allow"}
-                  ]},
+                    {"type": "label", "id": "card_title", "theme": "secondary", "left": 18, "right": 140, "top": 9, "height": 26, "size": 13},
+                    {"type": "button", "id": "card_back", "theme": "conversation_icon", "right": 48, "top": 8, "width": 84, "height": 26, "radius": 8, "on_click": "card.back"},
+                    {"type": "button", "id": "card_close", "theme": "conversation_icon", "right": 12, "top": 8, "width": 28, "height": 26, "radius": 10, "text": "×", "on_click": "card.close"},
+                    {"type": "tree", "id": "card_options", "left": 10, "right": 10, "top": 39, "bottom": 55, "row_height": 34, "radius": 10, "on_select": "card.choose"},
+                    {"type": "edit", "id": "card_reply", "theme": "field", "left": 16, "right": 164, "bottom": 13, "height": 30, "borderless": true, "placeholder": "或自行撰写回复…"},
+                    {"type": "button", "id": "card_skip", "right": 92, "bottom": 12, "width": 60, "height": 30, "radius": 14, "text": "跳过", "on_click": "card.skip"},
+                    {"type": "button", "id": "card_send", "theme": "send", "right": 12, "bottom": 12, "width": 72, "height": 30, "radius": 14, "text": "发送", "on_click": "card.send"}
+                  ]
+                },
                 {"type": "panel", "id": "suggestions", "theme": "composer", "visible": false, "left": 0, "right": 0, "bottom": 160, "height": 262, "radius": 17,
                   "children": [
                     {"type": "tree", "id": "suggest_list", "left": 8, "right": 8, "top": 7, "bottom": 7, "radius": 12, "on_select": "suggest_pick"}

@@ -16,8 +16,9 @@ local function workspace_key(cwd)
     return cwd
 end
 
-function M.new()
+function M.new(interactive)
     local builtin = {}
+    if interactive then builtin[#builtin + 1] = require('xagent.tools.ask_user_question') end
     for _, module in ipairs({'read', 'write', 'edit', 'ls', 'glob', 'grep', 'code_explore', 'bash',
             'multi_edit', 'web_fetch', 'web_search', 'memory_write', 'memory_search', 'memory_read', 'memory_forget', 'skill'}) do
         builtin[#builtin + 1] = require('xagent.tools.' .. module)
